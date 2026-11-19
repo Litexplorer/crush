@@ -8,11 +8,11 @@ import (
 
 func TestWordStartBackward(t *testing.T) {
 	tests := []struct {
-		name    string
-		line    string
-		col     int
-		want    int
-		wantOK  bool
+		name   string
+		line   string
+		col    int
+		want   int
+		wantOK bool
 	}{
 		{name: "pure CJK deletes last word", line: "你好世界", col: 4, want: 2, wantOK: true},
 		{name: "pure CJK single word falls through", line: "你好世界", col: 2, want: 0, wantOK: false},
