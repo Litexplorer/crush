@@ -26,6 +26,7 @@ type SearchResultItem struct {
 	preview string
 	focused bool
 	cache   map[int]string
+	row     rowCache
 }
 
 var _ list.Item = (*SearchResultItem)(nil)
@@ -57,6 +58,7 @@ func (s *SearchResultItem) SetFocused(focused bool) {
 		return
 	}
 	s.cache = nil
+	s.row = rowCache{}
 	s.focused = focused
 	if s.Versioned != nil {
 		s.Bump()
@@ -86,7 +88,7 @@ func (s *SearchResultItem) Render(width int) string {
 		title = "(untitled session)"
 	}
 	info := humanize.Time(time.Unix(s.Result.Message.CreatedAt, 0))
-	line1 := renderItem(styles, title, info, s.focused, width, s.cache, nil)
+	line1 := renderItem(styles, title, info, s.focused, width, &s.row, nil)
 
 	preview := s.preview
 	if preview == "" {

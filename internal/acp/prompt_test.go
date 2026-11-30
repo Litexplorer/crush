@@ -12,6 +12,7 @@ import (
 	"charm.land/fantasy"
 	"github.com/charmbracelet/crush/internal/agent"
 	"github.com/charmbracelet/crush/internal/app"
+	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/message"
 	"github.com/charmbracelet/crush/internal/proto"
 	acpsdk "github.com/coder/acp-go-sdk"
@@ -123,6 +124,13 @@ func (c *scriptedCoordinator) Model() agent.Model                            { r
 func (c *scriptedCoordinator) UpdateModels(context.Context) error            { return nil }
 func (c *scriptedCoordinator) GenerateTitle(context.Context, string, string) {}
 func (c *scriptedCoordinator) SetMainAgent(string) error                     { return nil }
+func (c *scriptedCoordinator) MainAgent() string                             { return "coder" }
+func (c *scriptedCoordinator) SessionModel(context.Context, string) (agent.Model, error) {
+	return agent.Model{}, nil
+}
+func (c *scriptedCoordinator) SetSessionModel(context.Context, string, config.SelectedModel) error {
+	return nil
+}
 func (c *scriptedCoordinator) ListSettledMessages(context.Context, string) ([]message.Message, error) {
 	return nil, nil
 }

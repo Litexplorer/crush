@@ -17,6 +17,7 @@ import (
 	"github.com/charmbracelet/crush/internal/ui/dialog"
 	"github.com/charmbracelet/crush/internal/ui/styles"
 	"github.com/charmbracelet/crush/internal/ui/util"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // isActiveMCPState reports whether a state represents an active MCP client.
@@ -193,7 +194,7 @@ func (m *UI) mcpInfo(width, maxItems int, isSection bool) string {
 
 	mcps := sortMCPs(maps.Values(m.mcpStates))
 
-	title := t.Resource.Heading.Render("MCPs")
+	title := t.Resource.Heading.Render(ansi.Truncate("MCPs", width, "…"))
 	if isSection {
 		title = common.Section(t, title, width)
 	}
@@ -275,7 +276,7 @@ func mcpList(t *styles.Styles, mcps []mcp.ClientInfo, width, maxItems int) strin
 		}, width))
 	}
 
-	return lipgloss.JoinVertical(lipgloss.Left, truncateRows(renderedMcps, maxItems, t.Resource.AdditionalText)...)
+	return lipgloss.JoinVertical(lipgloss.Left, truncateRows(renderedMcps, maxItems, width, t.Resource.AdditionalText)...)
 }
 
 // openMCPTogglesDialog opens the repository-scoped MCP toggles dialog.

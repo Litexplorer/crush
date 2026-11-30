@@ -291,22 +291,17 @@ func NewViewTool(
 				return fantasy.NewTextErrorResponse("File content is not valid UTF-8"), nil
 			}
 
-			openInLSPs(ctx, lspManager, filePath)
-			waitForLSPDiagnostics(ctx, lspManager, filePath, 300*time.Millisecond)
+			opened := openInLSPs(ctx, lspManager, filePath)
+			waitForLSPDiagnostics(ctx, opened, 300*time.Millisecond)
 
 			outline := ""
-			// codegraph := ""
 			if params.Offset <= 0 {
 				outline = getOutline(ctx, lspManager, filePath)
-				// codegraph = getCodegraphImpact(ctx, lspManager, filePath)
 			}
 			output := ""
 			if outline != "" {
 				output += outline + "\n"
 			}
-			// if codegraph != "" {
-			// 	output += codegraph + "\n"
-			// }
 			output += "<file>\n"
 			output += addLineNumbers(content, params.Offset+1)
 

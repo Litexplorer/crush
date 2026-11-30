@@ -148,7 +148,7 @@ func (q *QuestionIndex) Draw(scr uv.Screen, area uv.Rectangle) *tea.Cursor {
 	width := max(0, min(defaultDialogMaxWidth, area.Dx()-t.Dialog.View.GetHorizontalBorderSize()))
 	height := max(0, min(defaultDialogHeight, area.Dy()-t.Dialog.View.GetVerticalBorderSize()))
 	innerWidth := width - t.Dialog.View.GetHorizontalFrameSize()
-	q.input.SetWidth(dialogInputTextWidth(t, q.input, innerWidth))
+	sizeDialogInput(t, &q.input, innerWidth)
 	listHeight, listTotalHeight, _ := sizeDialogList(t, q.list, innerWidth, height)
 
 	rc := NewRenderContext(t, width)

@@ -20,7 +20,7 @@ type QuestionIndexItem struct {
 	msg     message.Message
 	ordinal int
 	m       fuzzy.Match
-	cache   map[int]string
+	cache   rowCache
 	focused bool
 }
 
@@ -53,7 +53,7 @@ func (q *QuestionIndexItem) SetMatch(m fuzzy.Match) {
 	if sameFuzzyMatch(q.m, m) {
 		return
 	}
-	q.cache = nil
+	q.cache = rowCache{}
 	q.m = m
 	if q.Versioned != nil {
 		q.Bump()
@@ -65,7 +65,7 @@ func (q *QuestionIndexItem) SetFocused(focused bool) {
 	if q.focused == focused {
 		return
 	}
-	q.cache = nil
+	q.cache = rowCache{}
 	q.focused = focused
 	if q.Versioned != nil {
 		q.Bump()
@@ -75,13 +75,6 @@ func (q *QuestionIndexItem) SetFocused(focused bool) {
 // Render implements list.Item. Each question renders as one line: the
 // text preview (title) with the ordinal and time in the info column.
 func (q *QuestionIndexItem) Render(width int) string {
-	if q.cache == nil {
-		q.cache = make(map[int]string)
-	}
-	if cached, ok := q.cache[width]; ok {
-		return cached
-	}
-
 	styles := ListItemStyles{
 		ItemBlurred:     q.t.Dialog.NormalItem,
 		ItemFocused:     q.t.Dialog.SelectedItem,
@@ -95,7 +88,5 @@ func (q *QuestionIndexItem) Render(width int) string {
 	}
 	info := fmt.Sprintf("%d · %s", q.ordinal, humanize.Time(time.Unix(q.msg.CreatedAt, 0)))
 
-	content := renderItem(styles, title, info, q.focused, width, q.cache, &q.m)
-	q.cache[width] = content
-	return content
+	return renderItem(styles, title, info, q.focused, width, &q.cache, &q.m)
 }

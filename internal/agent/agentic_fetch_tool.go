@@ -52,15 +52,7 @@ var agenticFetchPromptTmpl []byte
 
 func (c *coordinator) agenticFetchTool(_ context.Context, client *http.Client) (fantasy.AgentTool, error) {
 	if client == nil {
-		transport := http.DefaultTransport.(*http.Transport).Clone()
-		transport.MaxIdleConns = 100
-		transport.MaxIdleConnsPerHost = 10
-		transport.IdleConnTimeout = 90 * time.Second
-
-		client = &http.Client{
-			Timeout:   30 * time.Second,
-			Transport: transport,
-		}
+		client = tools.DefaultHTTPClient(30 * time.Second)
 	}
 
 	return fantasy.NewParallelAgentTool(
@@ -154,8 +146,7 @@ func (c *coordinator) agenticFetchTool(_ context.Context, client *http.Client) (
 				return fantasy.ToolResponse{}, fmt.Errorf("error building system prompt: %s", err)
 			}
 
-			smallProviderCfg, ok := c.cfg.Config().Providers.Get(small.ModelCfg.Provider)
-			if !ok {
+			if _, ok := c.cfg.Config().Providers.Get(small.ModelCfg.Provider); !ok {
 				return fantasy.ToolResponse{}, errors.New("small model provider not configured")
 			}
 
@@ -177,7 +168,6 @@ func (c *coordinator) agenticFetchTool(_ context.Context, client *http.Client) (
 
 			agent := NewSessionAgent(SessionAgentOptions{
 				Models:               c.smallOnlyModels,
-				SystemPromptPrefix:   smallProviderCfg.SystemPromptPrefix,
 				SystemPrompt:         systemPrompt,
 				Cfg:                  c.cfg,
 				Prompts:              c.promptTexts,

@@ -31,6 +31,7 @@ type Querier interface {
 	GetHourDayHeatmap(ctx context.Context) ([]GetHourDayHeatmapRow, error)
 	GetLastAssistantMessageBySession(ctx context.Context, sessionID string) (Message, error)
 	GetLastSession(ctx context.Context) (Session, error)
+	GetLatestFileVersionByPath(ctx context.Context, path string) (int64, error)
 	GetMessage(ctx context.Context, id string) (Message, error)
 	// Cursor lookup for paging: insertion order of one message.
 	GetMessageSeq(ctx context.Context, id string) (sql.NullInt64, error)
@@ -52,7 +53,9 @@ type Querier interface {
 	// message too, but the user never typed it, so it has no place in the
 	// prompt history.
 	ListAllUserMessages(ctx context.Context) ([]Message, error)
-	ListFilesByPath(ctx context.Context, path string) ([]File, error)
+	// Returns the IDs of every session below the given one (sub-agent and
+	// title sessions, and their own children), excluding the session itself.
+	ListDescendantSessionIDs(ctx context.Context, parentSessionID sql.NullString) ([]string, error)
 	ListFilesBySession(ctx context.Context, sessionID string) ([]File, error)
 	// First user message of every session, backing the session-list subtitle.
 	// created_at has one-second resolution, so a session can match several rows

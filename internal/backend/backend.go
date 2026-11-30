@@ -25,6 +25,7 @@ import (
 	"github.com/charmbracelet/crush/internal/projects"
 	"github.com/charmbracelet/crush/internal/proto"
 	"github.com/charmbracelet/crush/internal/pubsub"
+	"github.com/charmbracelet/crush/internal/session"
 	"github.com/charmbracelet/crush/internal/skills"
 	"github.com/charmbracelet/crush/internal/version"
 	"github.com/google/uuid"
@@ -283,11 +284,10 @@ type Workspace struct {
 	// goes away. Stored themes are never mutated, only replaced.
 	hostTheme *proto.HostTheme
 
-	// rootCache memoizes [Backend.RootSessionID] resolutions, keyed by
-	// session ID. Session parentage is fixed at creation, so entries
-	// never go stale; the cache keeps a DB read per event per client
-	// off the SSE hot path.
-	rootCache sync.Map // map[string]string
+	// roots memoizes [Backend.RootSessionID] resolutions. Session
+	// parentage is fixed at creation, so entries never go stale; the
+	// cache keeps a DB read per event per client off the SSE hot path.
+	roots session.Roots
 
 	// shutdownFn is the function invoked by [Backend.teardown] to
 	// release the workspace's underlying resources. It defaults to the
@@ -546,9 +546,11 @@ func (b *Backend) CreateWorkspace(args proto.Workspace) (*Workspace, proto.Works
 		return nil, proto.Workspace{}, fmt.Errorf("failed to initialize config: %w", err)
 	}
 
-	cfg.Overrides().EnabledChannels = args.Channels
-	cfg.Overrides().PermissionMode = proto.ProtoModeToPermission(args.PermissionMode)
-	cfg.Overrides().Prompts = args.Prompts
+	cfg.UpdateOverrides(func(o *config.RuntimeOverrides) {
+		o.EnabledChannels = args.Channels
+		o.PermissionMode = proto.ProtoModeToPermission(args.PermissionMode)
+		o.Prompts = args.Prompts
+	})
 
 	if err := createDotCrushDir(cfg.Config().Options.DataDirectory); err != nil {
 		return nil, proto.Workspace{}, fmt.Errorf("failed to create data directory: %w", err)
@@ -578,10 +580,7 @@ func (b *Backend) CreateWorkspace(args proto.Workspace) (*Workspace, proto.Works
 		skills.WithWorkingDir(discoveryCfg.WorkingDir),
 	)
 
-	appWorkspace, err := app.New(b.ctx, conn, cfg, skillsMgr)
-	if err != nil {
-		return nil, proto.Workspace{}, fmt.Errorf("failed to create app workspace: %w", err)
-	}
+	appWorkspace := app.New(b.ctx, conn, cfg, skillsMgr)
 
 	wsCtx, wsCancel := context.WithCancel(b.ctx)
 	ws := &Workspace{
@@ -1461,8 +1460,16 @@ func (b *Backend) ShutdownWorkspaces(ctx context.Context) error {
 // under the lock creates and teardowns take, closes that window: the answer
 // is atomic, and granting it latches the decision so creates arriving
 // afterwards are refused.
+//
+// A server started explicitly always declines: the user asked for it, and
+// the replacement a client spawns would not keep running the way it does.
 func (b *Backend) ShutdownIfIdle() bool {
 	b.mu.Lock()
+	if !b.idleShutdown {
+		b.mu.Unlock()
+		slog.Warn("Refusing shutdown request: the server was started explicitly")
+		return false
+	}
 	live, pending := b.workspaces.Len(), b.pending
 	idle := live == 0 && pending == 0
 	if idle {
@@ -1546,7 +1553,7 @@ func workspaceToProto(ws *Workspace) proto.Workspace {
 		DataDir:        cfg.Options.DataDirectory,
 		Debug:          cfg.Options.Debug,
 		Config:         cfg,
-		Env:            ws.Env,
+		ShouldOnboard:  ws.Cfg.ShouldOnboard(),
 		Version:        version.Version,
 	}
 	if ws.Skills != nil {
@@ -1586,10 +1593,11 @@ func logFirstWinsMismatch(existing *Workspace, args proto.Workspace) {
 	// normalized default ("normal") instead of spuriously logging.
 	existingMode := existing.Cfg.Overrides().PermissionMode
 	requestedMode := proto.ProtoModeToPermission(args.PermissionMode)
+	envDiffers := !stringSlicesEqual(existing.Env, args.Env)
 	if existingMode == requestedMode &&
 		existingCfg.Options.Debug == args.Debug &&
 		existingCfg.Options.DataDirectory == args.DataDir &&
-		stringSlicesEqual(existing.Env, args.Env) &&
+		!envDiffers &&
 		stringSlicesEqual(existingChannels, args.Channels) &&
 		maps.Equal(existing.Cfg.Overrides().Prompts, args.Prompts) {
 		return
@@ -1604,8 +1612,8 @@ func logFirstWinsMismatch(existing *Workspace, args proto.Workspace) {
 		"requested_debug", args.Debug,
 		"existing_data_dir", existingCfg.Options.DataDirectory,
 		"requested_data_dir", args.DataDir,
-		"existing_env", existing.Env,
-		"requested_env", args.Env,
+		// Only flag the difference: the env values may hold secrets.
+		"env_differs", envDiffers,
 		"existing_channels", existingChannels,
 		"requested_channels", args.Channels,
 		"existing_prompts", existing.Cfg.Overrides().Prompts,

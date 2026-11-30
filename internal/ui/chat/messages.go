@@ -157,6 +157,12 @@ func defaultHighlighter(sty *styles.Styles, v *list.Versioned) *highlightableMes
 	}
 }
 
+// prefixLines prepends prefix to every line of s, empty lines included. It
+// allocates once, where splitting, prefixing and joining allocates per line.
+func prefixLines(s, prefix string) string {
+	return prefix + strings.ReplaceAll(s, "\n", "\n"+prefix)
+}
+
 // cacheClearable is implemented by message items that cache rendered
 // output and can be asked to drop the cache.
 type cacheClearable interface {
@@ -379,11 +385,7 @@ func (a *AssistantInfoItem) Render(width int) string {
 		return cached
 	}
 	prefix := a.sty.Messages.SectionHeader.Render()
-	lines := strings.Split(a.RawRender(width), "\n")
-	for i, line := range lines {
-		lines[i] = prefix + line
-	}
-	out := strings.Join(lines, "\n")
+	out := prefixLines(a.RawRender(width), prefix)
 	a.setCachedPrefixedRender(out, width, 0)
 	return out
 }
@@ -520,11 +522,7 @@ func (c *ChannelInfoItem) Render(width int) string {
 		return cached
 	}
 	prefix := c.sty.Messages.SectionHeader.Render()
-	lines := strings.Split(c.RawRender(width), "\n")
-	for i, line := range lines {
-		lines[i] = prefix + line
-	}
-	out := strings.Join(lines, "\n")
+	out := prefixLines(c.RawRender(width), prefix)
 	c.setCachedPrefixedRender(out, width, 0)
 	return out
 }
@@ -663,7 +661,11 @@ func ExtractMessageItems(sty *styles.Styles, msg *message.Message, toolResults m
 				item.SetMessageID(msg.ID)
 				items = append(items, item)
 			case message.SubAgentReport:
-				items = append(items, NewSubAgentReportItem(sty, p.Label, p.Model, p.Output, p.Failed))
+				if p.IsJob() {
+					items = append(items, NewJobReportItem(sty, p))
+				} else {
+					items = append(items, NewSubAgentReportItem(sty, p))
+				}
 			}
 		}
 		if len(items) > 0 {

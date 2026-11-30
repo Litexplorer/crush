@@ -186,7 +186,8 @@ option reset <list-key>    # clear a list option back to empty
   `auto-lsp`, `progress`.
 - **Boolean keys phrased positively** (stored as the negated field): `metrics`,
   `auto-summarize`, `provider-auto-update`,
-  `default-providers`. Example: `option metrics false` disables metrics.
+  `default-providers`, `subagents`. Example: `option metrics false` disables
+  metrics; `option subagents false` stops agents from starting subagents.
 - **String keys**: `data-directory`, `initialize-as`, `notifications`.
 - **Attribution keys**: `attribution-trailer-style` (`none`, `co-authored-by`,
   `assisted-by`) and `attribution-generated-with` (boolean).
@@ -207,6 +208,13 @@ option reset <list-key>    # clear a list option back to empty
   `{{range .ContextFiles}}<file path="{{.Path}}">{{.Content}}</file>{{end}}`
   loop (copy the blocks from the built-in `coder.md.tpl`) to keep them. For
   one run, use `crush --prompt coder=./file.md.tpl` instead.
+- **Experimental** (unfinished, may change or disappear in any release):
+  `option experimental client-server BOOL` runs the agent in a background
+  server the TUI attaches to; `option experimental server-ready-timeout N`,
+  `server-idle-timeout N` (default 60), and `server-detach-grace N` (default
+  10) are in seconds. The env vars `CRUSH_CLIENT_SERVER`,
+  `CRUSH_SERVER_READY_TIMEOUT`, `CRUSH_SERVER_IDLE_TIMEOUT`, and
+  `CRUSH_SERVER_DETACH_GRACE` take priority when set.
 - **List keys** (singular, one value per call, repeatable): `context-path`,
   `global-context-path`, `skill-path`, `disable-skill`. Use `option reset <key>`
   to wipe inherited values (e.g. after `source`).
