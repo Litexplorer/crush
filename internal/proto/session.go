@@ -25,6 +25,9 @@ type Session struct {
 	PromptTokens     int64  `json:"prompt_tokens"`
 	CompletionTokens int64  `json:"completion_tokens"`
 	TotalTokens      int64  `json:"total_tokens"`
+	// EstimatedUsage marks usage counts the server could not measure and
+	// reconstructed from the transcript.
+	EstimatedUsage bool `json:"estimated_usage,omitempty"`
 	// Prompt cache accounting summed over the session. CacheHitRate is not
 	// sent: clients derive it from CacheReadTokens over the hit+miss sum so
 	// the ratio stays inspectable.

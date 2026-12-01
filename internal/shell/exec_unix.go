@@ -5,17 +5,12 @@ package shell
 import (
 	"context"
 	"fmt"
-	"io"
 	"os/exec"
 	"syscall"
 	"time"
 
 	"mvdan.cc/sh/v3/interp"
 )
-
-// defaultKillTimeout matches mvdan's DefaultExecHandler default. Extracted
-// so the coupling to upstream is explicit rather than a buried literal.
-const defaultKillTimeout = 2 * time.Second
 
 // isolateProcess sets SysProcAttr so the child runs in its own session,
 // fully detached from Crush's controlling terminal. This prevents shells
@@ -28,22 +23,6 @@ func isolateProcess(cmd *exec.Cmd) {
 		cmd.SysProcAttr = &syscall.SysProcAttr{}
 	}
 	cmd.SysProcAttr.Setsid = true
-}
-
-// killGroupOnCancel replaces os/exec's default cancellation (which signals
-// only the direct child) with a SIGKILL to the child's whole process group,
-// so descendants like a script's background children die with it. The
-// WaitDelay bounds cmd.Wait when a detached descendant still holds a stdio
-// pipe open after the process exits. Requires isolateProcess so the child
-// leads its own group (pgid == pid).
-func killGroupOnCancel(cmd *exec.Cmd) {
-	cmd.Cancel = func() error {
-		if cmd.Process == nil {
-			return nil
-		}
-		return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-	}
-	cmd.WaitDelay = defaultKillTimeout + time.Second
 }
 
 // processGroupExecHandler returns an ExecHandlerFunc that replaces
@@ -79,51 +58,48 @@ func processGroupExecHandler(killTimeout time.Duration) interp.ExecHandlerFunc {
 
 		// Bound how long Wait blocks after the process exits: a detached
 		// descendant holding a stdio pipe open would otherwise hang us
-		// forever. Matches mvdan's DefaultExecHandler.
+		// forever. It is killTimeout + 1s rather than mvdan's bare
+		// killTimeout, so on cancel the SIGKILL escalation below normally
+		// closes the pipes before it expires.
 		cmd.WaitDelay = killTimeout + time.Second
 
 		err = cmd.Start()
 		if err == nil {
-			stopf := context.AfterFunc(ctx, func() {
+			group := -cmd.Process.Pid
+			leaderDone := make(chan struct{})
+			cleanupDone := make(chan struct{})
+			stop := context.AfterFunc(ctx, func() {
+				defer close(cleanupDone)
 				if killTimeout <= 0 {
-					_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+					_ = syscall.Kill(group, syscall.SIGKILL)
 					return
 				}
-				// Signal the child's process group (negative PID) so
-				// grandchildren also receive it.
-				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGINT)
-				time.Sleep(killTimeout)
-				_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+
+				if syscall.Kill(group, syscall.SIGINT) == syscall.ESRCH {
+					return
+				}
+				timer := time.NewTimer(killTimeout)
+				defer timer.Stop()
+				select {
+				case <-leaderDone:
+					if syscall.Kill(group, 0) == syscall.ESRCH {
+						return
+					}
+					<-timer.C
+				case <-timer.C:
+				}
+				_ = syscall.Kill(group, syscall.SIGKILL)
 			})
-			defer stopf()
 
 			err = cmd.Wait()
+			close(leaderDone)
+			// The leader can exit on SIGINT while descendants are still
+			// alive. Keep the shell tracked until escalation has run.
+			if !stop() {
+				<-cleanupDone
+			}
 		}
 
 		return exitStatusFromError(ctx, hc.Stderr, err)
-	}
-}
-
-// exitStatusFromError translates an exec error into an interp exit status,
-// matching the conventions of interp.DefaultExecHandler. Extracted so the
-// platform-specific exec handler stays focused on isolation mechanics.
-func exitStatusFromError(ctx context.Context, stderr io.Writer, err error) error {
-	if err == nil {
-		return nil
-	}
-	switch err := err.(type) {
-	case *exec.ExitError:
-		if status, ok := err.Sys().(syscall.WaitStatus); ok && status.Signaled() {
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			return interp.ExitStatus(128 + uint8(status.Signal()))
-		}
-		return interp.ExitStatus(uint8(err.ExitCode()))
-	case *exec.Error:
-		fmt.Fprintf(stderr, "%v\n", err)
-		return interp.ExitStatus(127)
-	default:
-		return err
 	}
 }

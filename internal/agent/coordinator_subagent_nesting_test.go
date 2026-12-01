@@ -58,7 +58,7 @@ func TestSubAgentToolListExcludesAgentTool(t *testing.T) {
 
 	// 拿主 agent 的配置按「子 agent」构建：委托类工具必须被剥掉，
 	// 否则子 agent 会无限套娃。
-	list, err := coord.buildTools(context.Background(), coderCfg, true, nil)
+	list, err := coord.buildTools(context.Background(), coderCfg, true)
 	require.NoError(t, err)
 
 	delegation := []string{AgentToolName, AgentDispatchToolName, AgentSendToolName, AgentStatusToolName, AgentStopToolName}

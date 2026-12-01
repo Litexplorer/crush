@@ -532,13 +532,13 @@ func (a *Agent) NewSession(ctx context.Context, params acpsdk.NewSessionRequest)
 	// when it advertises file system support; tools fall back to the
 	// local file system otherwise.
 	if ws.Cfg != nil {
-		ws.Cfg.Overrides().FileClient = &fileClient{a: a}
+		ws.Cfg.UpdateOverrides(func(o *config.RuntimeOverrides) { o.FileClient = &fileClient{a: a} })
 		// Client-declared MCP servers join the workspace's MCP pipeline
 		// (US-015); a client terminal runner exposes the terminal tool
 		// (US-016).
 		a.registerMcpServers(ctx, ws, params.McpServers)
 		if a.clientSupportsTerminal() {
-			ws.Cfg.Overrides().TerminalRunner = &terminalClient{a: a}
+			ws.Cfg.UpdateOverrides(func(o *config.RuntimeOverrides) { o.TerminalRunner = &terminalClient{a: a} })
 		}
 	}
 
@@ -856,10 +856,10 @@ func (a *Agent) activateSession(ctx context.Context, cwd string, sessionID acpsd
 	// same as NewSession, plus client-declared MCP servers (US-015)
 	// and the client terminal runner (US-016).
 	if ws.Cfg != nil {
-		ws.Cfg.Overrides().FileClient = &fileClient{a: a}
+		ws.Cfg.UpdateOverrides(func(o *config.RuntimeOverrides) { o.FileClient = &fileClient{a: a} })
 		a.registerMcpServers(ctx, ws, servers)
 		if a.clientSupportsTerminal() {
-			ws.Cfg.Overrides().TerminalRunner = &terminalClient{a: a}
+			ws.Cfg.UpdateOverrides(func(o *config.RuntimeOverrides) { o.TerminalRunner = &terminalClient{a: a} })
 		}
 	}
 
