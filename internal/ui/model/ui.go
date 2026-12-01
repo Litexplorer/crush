@@ -239,6 +239,10 @@ type UI struct {
 	session      *session.Session
 	sessionFiles []SessionFile
 
+	// wheelRemainder carries the fractional part of scaled wheel deltas so
+	// scroll speeds below 1 still accumulate into whole lines over time.
+	wheelRemainder float64
+
 	// keeps track of read files while we don't have a session id
 	sessionFileReads []string
 
@@ -705,6 +709,11 @@ func New(com *common.Common, initialSessionID string, continueLast bool) *UI {
 		ui.agentModel = com.Workspace.AgentModel()
 	}
 	ui.mode = uiInputModeCode
+	if ui.agentModel.Agent == config.AgentPlan {
+		// The workspace opened in plan mode (options.default_mode), or
+		// another client of a server workspace is planning.
+		ui.mode = uiInputModePlan
+	}
 	ui.setEditorPrompt(permMode)
 	ui.randomizePlaceholders()
 	ui.textarea.Placeholder = ui.readyPlaceholder
@@ -944,6 +953,25 @@ func (m *UI) loadCustomCommands() tea.Cmd {
 		customCommands = append(customCommands, commands.FromSkillCatalog(skillEntries)...)
 		return userCommandsLoadedMsg{Commands: customCommands}
 	}
+}
+
+// scaledWheelLines converts a coalesced wheel delta into whole scroll lines
+// using the configured scroll speed multiplier. Fractional results below one
+// line are accumulated so sub-1 speeds still scroll over successive events.
+// A change of scroll direction drops the leftover fraction, matching the
+// wheel filter restarting its count on a direction flip.
+func (m *UI) scaledWheelLines(delta float64) int {
+	speed := config.DefaultScrollSpeed
+	if cfg := m.com.Config(); cfg != nil && cfg.Options != nil {
+		speed = cfg.Options.TUI.ScrollSpeedValue()
+	}
+	if m.wheelRemainder != 0 && (delta > 0) != (m.wheelRemainder > 0) {
+		m.wheelRemainder = 0
+	}
+	scaled := delta*speed + m.wheelRemainder
+	lines := int(scaled)
+	m.wheelRemainder = scaled - float64(lines)
+	return lines
 }
 
 // applyChatScroll scrolls the chat by lines and, if the selection is then
@@ -1604,15 +1632,15 @@ func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Batch(cmds...)
 		}
 
-		// Otherwise handle mouse wheel for chat. Use the coalesced delta
-		// directly as the line count. Terminals like Ghostty send DeltaY=3
-		// per physical wheel tick (matching their native scrollback), while
-		// others send DeltaY=1.
+		// Otherwise handle mouse wheel for chat. The coalesced delta is
+		// scaled by the configured scroll speed before being used as the line
+		// count. Terminals like Ghostty send DeltaY=3 per physical wheel tick
+		// (matching their native scrollback), while others send DeltaY=1.
 		switch m.state {
 		case uiChat:
 			// When sidebar is focused, route wheel events to sidebar scrolling.
 			if m.focus == uiFocusSidebar {
-				lines := int(msg.DeltaY)
+				lines := m.scaledWheelLines(msg.DeltaY)
 				if lines != 0 {
 					m.sidebarOffset = max(0, min(m.sidebarOffset+lines, m.sidebarMaxOffsetVal))
 					m.sidebarScrollbarSeq++
@@ -1624,7 +1652,7 @@ func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if msg.DeltaX != 0 {
 				m.chat.ScrollSelectedShellHorizontal(int(msg.DeltaX))
 			}
-			lines := int(msg.DeltaY)
+			lines := m.scaledWheelLines(msg.DeltaY)
 			if lines == 0 {
 				break
 			}
@@ -4881,10 +4909,11 @@ func (m *UI) generateLayout(w, h int) uiLayout {
 		// ------
 		// help
 		// The blank row above the header is the first thing a short
-		// terminal gives up, before any landing content. The model info
-		// is usually two rows; layout must not render it to find out.
+		// terminal gives up, before any landing content, and only when
+		// the full landing layout does not fit without it.
 		mainRows := appRect.Dy() - landingHeaderHeight - editorHeight
-		if appRect.Min.Y > area.Min.Y && mainRows < landingFullHeight(2) {
+		modelRows := lipgloss.Height(m.modelInfo(appRect.Dx()))
+		if appRect.Min.Y > area.Min.Y && mainRows < landingFullHeight(modelRows) {
 			appRect.Min.Y--
 		}
 		var headerRect, mainRect image.Rectangle
@@ -5018,15 +5047,20 @@ const (
 )
 
 // fitInlineEditorHeight caps the height of an active inline editor so it
-// never claims more than the space it shares with the pane above it. The
-// pane keeps reserve rows while the editor still has inlineEditorMinHeight;
-// below that the editor wins, but never more than avail. The textarea is
-// sized by its own limits and passes through unchanged.
+// never claims more than the space it shares with the pane above it. An
+// editor that fits keeps its full height. One that does not has to scroll
+// anyway, so the pane keeps reserve rows while the editor still has
+// inlineEditorMinHeight; below that the editor wins, but never more than
+// avail. The textarea is sized by its own limits and passes through
+// unchanged.
 func (m *UI) fitInlineEditorHeight(editorHeight, avail, reserve int) int {
 	if m.activeInline == nil {
 		return editorHeight
 	}
 	avail = max(0, avail)
+	if editorHeight <= avail {
+		return max(0, editorHeight)
+	}
 	limit := max(avail-reserve, min(avail, inlineEditorMinHeight))
 	return max(0, min(editorHeight, limit))
 }
@@ -5282,7 +5316,7 @@ func (m *UI) toggleInputMode() tea.Cmd {
 	if m.yoloActive() {
 		// Third step: YOLO, or a palette-chosen sysadmin, back to code.
 		m.setYolo(false)
-		return util.ReportInfo("input mode: code")
+		return util.CmdHandler(util.InfoMsg{Type: util.InfoTypeCode, Msg: codeModeBannerMsg})
 	}
 	return m.setInputMode(uiInputModePlan)
 }
@@ -5309,6 +5343,7 @@ const (
 	planModeBannerMsg     = "Plan with Crush before generating any code."
 	yoloModeBannerMsg     = "System level commands stay blocked. The rest run unprompted."
 	sysadminModeBannerMsg = "All commands are unblocked. Use wisely."
+	codeModeBannerMsg     = "Back to coding. Tools that need permission ask first."
 )
 
 func (m *UI) setInputMode(target uiInputMode) tea.Cmd {
@@ -5369,7 +5404,7 @@ func (m *UI) applyModeSwitch(msg modeSwitchedMsg) []tea.Cmd {
 	case msg.perm == permission.PermissionModeYolo:
 		cmds = append(cmds, util.CmdHandler(util.InfoMsg{Type: util.InfoTypeYolo, Msg: yoloModeBannerMsg}))
 	default:
-		cmds = append(cmds, util.ReportInfo("input mode: code"))
+		cmds = append(cmds, util.CmdHandler(util.InfoMsg{Type: util.InfoTypeCode, Msg: codeModeBannerMsg}))
 	}
 	return cmds
 }
@@ -6610,18 +6645,23 @@ func (m *UI) handlePlanHandoff(rc notify.RunComplete) tea.Cmd {
 	return nil
 }
 
-// resetPlanModeState drops any pending plan handoff and, when plan mode is
-// active, switches back to code mode. Used when the UI moves to a different
-// session, since plan mode is scoped to the session it was enabled in. Plan
-// mode followed from another client is kept: the agent is shared, so
-// switching it back would end planning in the client that enabled it.
+// resetPlanModeState drops any pending plan handoff and switches back to the
+// default input mode (code, or plan when options.default_mode says so). Used
+// when the UI moves to a different session, since plan mode is scoped to the
+// session it was enabled in. A mode followed from another client is kept:
+// the agent is shared, so switching it back would end planning in the
+// client that enabled it.
 func (m *UI) resetPlanModeState() tea.Cmd {
 	m.setPlanReadyPending("")
 	if _, ok := m.activeInline.(*dialog.PlanHandoffInline); ok {
 		m.activeInline = nil
 		m.textarea.Focus()
 	}
-	if m.mode != uiInputModePlan || m.modeAdopted {
+	target := uiInputModeCode
+	if cfg := m.com.Config(); cfg != nil && cfg.Options.StartsInPlanMode() {
+		target = uiInputModePlan
+	}
+	if m.mode == target || m.modeAdopted {
 		return nil
 	}
 	// The backend rejects agent switches while a run is active (409). When
@@ -6631,7 +6671,7 @@ func (m *UI) resetPlanModeState() tea.Cmd {
 	if m.isAgentBusy() {
 		return nil
 	}
-	return m.setInputMode(uiInputModeCode)
+	return m.setInputMode(target)
 }
 
 // setPlanReadyPending records (or clears, with an empty ID) the session that
@@ -7070,12 +7110,16 @@ func (m *UI) drawSessionDetails(scr uv.Screen, area uv.Rectangle) {
 	version := s.CompactDetails.Version.Width(width).AlignHorizontal(lipgloss.Right).Render(version.Version)
 
 	// Spacers go first when the terminal is short, so the sections keep
-	// as many rows as possible.
+	// as many rows as possible. The sections normally leave a spare row
+	// so the panel stops short of the editor; a short terminal spends it
+	// on an item too.
 	detailsHeader := lipgloss.JoinVertical(lipgloss.Left, title, "", m.modelInfo(width), "")
 	remainingHeight := height - lipgloss.Height(detailsHeader) - lipgloss.Height(version)
+	sectionChrome := 3 // section title, spacing and the spare row
 	if remainingHeight < 3 {
 		detailsHeader = lipgloss.JoinVertical(lipgloss.Left, title, m.modelInfo(width))
 		remainingHeight = height - lipgloss.Height(detailsHeader) - lipgloss.Height(version)
+		sectionChrome = 2
 	}
 
 	const maxSectionWidth = 50
@@ -7087,7 +7131,7 @@ func (m *UI) drawSessionDetails(scr uv.Screen, area uv.Rectangle) {
 		columns++
 	}
 	sectionWidth := max(1, min(maxSectionWidth, (width-(columns-1))/columns)) // one space between columns
-	maxItemsPerSection := remainingHeight - 2                                 // Account for section title and spacing
+	maxItemsPerSection := remainingHeight - sectionChrome
 
 	var sections string
 	if maxItemsPerSection >= 1 {

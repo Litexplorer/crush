@@ -18,6 +18,7 @@ import (
 	"github.com/charmbracelet/crush/internal/hooks"
 	"github.com/charmbracelet/crush/internal/oauth"
 	"github.com/charmbracelet/crush/internal/oauth/copilot"
+	"github.com/charmbracelet/crush/internal/permission"
 	"github.com/charmbracelet/crush/internal/shell"
 	"github.com/invopop/jsonschema"
 )
@@ -331,6 +332,7 @@ type TUIOptions struct {
 	// streaming. When enabled, the view stays put on new messages and only
 	// moves when the user scrolls manually.
 	ManualScroll *bool      `json:"manual_scroll,omitempty" jsonschema:"description=Disable automatic scrolling to the bottom while content streams; the view only moves when the user scrolls manually,default=false"`
+	ScrollSpeed  *float64   `json:"scroll_speed,omitempty" jsonschema:"description=Multiplier applied to mouse wheel scroll distance in the chat (1 is the default speed\\, lower values scroll slower\\, higher values scroll faster),default=1,example=2,example=3"`
 	Mouse        *bool      `json:"mouse,omitempty" jsonschema:"description=Enable terminal mouse capture for selection\\, clicks\\, and scrolling in the TUI. Disable to let the terminal emulator or tmux handle text selection and copy/paste,default=true"`
 	NerdFonts    *bool      `json:"nerd_fonts,omitempty" jsonschema:"description=Override Nerd Font glyph detection for the TUI: true forces glyphs on\\, false forces them off\\, and unset keeps automatic detection"`
 	ExitBanner   ExitBanner `json:"exit_banner,omitempty" jsonschema:"description=Exit banner style after quitting Crush,enum=default,enum=compact,enum=none,default=default"`
@@ -341,6 +343,20 @@ type TUIOptions struct {
 // without unwrapping either.
 func (t *TUIOptions) IsTransparent() bool {
 	return t != nil && t.Transparent != nil && *t.Transparent
+}
+
+// DefaultScrollSpeed is the wheel-to-lines multiplier used when the user has
+// not configured one.
+const DefaultScrollSpeed = 1.0
+
+// ScrollSpeedValue returns the configured scroll speed multiplier. The nil
+// receiver and the unset pointer both mean the default. Values are clamped to
+// a small positive minimum so scrolling never inverts or stalls.
+func (t *TUIOptions) ScrollSpeedValue() float64 {
+	if t == nil || t.ScrollSpeed == nil {
+		return DefaultScrollSpeed
+	}
+	return max(*t.ScrollSpeed, 0.1)
 }
 
 // UnmarshalJSON tolerates the legacy string form of the "theme" field.
@@ -494,6 +510,41 @@ type Options struct {
 	Prompts              PromptPaths          `json:"prompts,omitempty" jsonschema:"description=Files that replace Crush's built-in prompts\\, keyed by prompt name. A replacement is used verbatim\\, so anything the built-in template injected (skills\\, context files\\, LSP status) is lost unless the replacement asks for it too."`
 	Experimental         *ExperimentalOptions `json:"experimental,omitempty" jsonschema:"description=Experimental features. They are unfinished and may change or be removed in any release."`
 	Coreutils            CoreutilsMode        `json:"coreutils,omitempty" jsonschema:"description=How core utilities run in Crush shells.,enum=turtle,enum=system,enum=auto,enum=off,default=auto"`
+	CacheWarming         bool                 `json:"cache_warming,omitempty" jsonschema:"description=Keep the provider prompt cache warm while a tool runs for a long time by sending small background requests,default=false"`
+	CacheWarmingInterval *int                 `json:"cache_warming_interval,omitempty" jsonschema:"description=Seconds a tool must run before each cache warming request. Keep it below the provider's cache lifetime.,default=240,example=240,example=3000"`
+	DefaultMode          DefaultMode          `json:"default_mode,omitempty" jsonschema:"description=Mode Crush starts in. yolo and sysadmin skip permission prompts (sysadmin also allows dangerous commands)\\, plan starts the planning agent. The -y and -yy flags and --normal take precedence over yolo and sysadmin. crush run ignores this setting.,enum=normal,enum=yolo,enum=sysadmin,enum=plan,default=normal"`
+}
+
+// DefaultMode is the mode Crush starts in.
+type DefaultMode string
+
+// Default mode values.
+const (
+	DefaultModeNormal   DefaultMode = "normal"
+	DefaultModeYolo     DefaultMode = "yolo"
+	DefaultModeSysadmin DefaultMode = "sysadmin"
+	DefaultModePlan     DefaultMode = "plan"
+)
+
+// DefaultPermissionMode returns the permission mode the configured default
+// mode starts in. Plan and normal both start with normal permissions.
+func (o *Options) DefaultPermissionMode() permission.PermissionMode {
+	if o == nil {
+		return permission.PermissionModeNormal
+	}
+	switch o.DefaultMode {
+	case DefaultModeYolo:
+		return permission.PermissionModeYolo
+	case DefaultModeSysadmin:
+		return permission.PermissionModeSysadmin
+	default:
+		return permission.PermissionModeNormal
+	}
+}
+
+// StartsInPlanMode reports whether Crush starts with the plan agent.
+func (o *Options) StartsInPlanMode() bool {
+	return o != nil && o.DefaultMode == DefaultModePlan
 }
 
 // CoreutilsMode is the shell package's coreutils mode, aliased so configs
@@ -591,6 +642,22 @@ func (o *Options) GetPinentryCacheTimeout() time.Duration {
 		return 0
 	}
 	return time.Duration(*o.PinentryCacheTimeout) * time.Second
+}
+
+// DefaultCacheWarmingInterval stays under Anthropic's five-minute prompt
+// cache lifetime.
+const DefaultCacheWarmingInterval = 4 * time.Minute
+
+// GetCacheWarmingInterval returns how long a tool runs before each cache
+// warming request, or zero when cache warming is off.
+func (o *Options) GetCacheWarmingInterval() time.Duration {
+	if o == nil || !o.CacheWarming {
+		return 0
+	}
+	if o.CacheWarmingInterval == nil || *o.CacheWarmingInterval <= 0 {
+		return DefaultCacheWarmingInterval
+	}
+	return time.Duration(*o.CacheWarmingInterval) * time.Second
 }
 
 type MCPs map[string]MCPConfig

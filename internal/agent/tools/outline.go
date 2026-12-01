@@ -24,6 +24,9 @@ var outlineDescription string
 // getOutline fetches and formats LSP document symbols for the given file.
 // Falls back to ast-outline when LSP is unavailable or returns no symbols.
 func getOutline(ctx context.Context, lspManager *lsp.Manager, filePath string) string {
+	if lspManager == nil {
+		return ""
+	}
 	openInLSPs(ctx, lspManager, filePath)
 
 	if lspManager.Clients().Len() > 0 {

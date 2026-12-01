@@ -57,6 +57,8 @@ type Message struct {
 	PrismDollarSavings      sql.NullFloat64 `json:"prism_dollar_savings"`
 	ModelName               sql.NullString  `json:"model_name"`
 	Seq                     sql.NullInt64   `json:"seq"`
+	PrismModelEffortID      sql.NullString  `json:"prism_model_effort_id"`
+	PrismModelEffortName    sql.NullString  `json:"prism_model_effort_name"`
 }
 
 type MessagesFt struct {

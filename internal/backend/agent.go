@@ -52,12 +52,17 @@ func (b *Backend) dispatchRun(ws *Workspace, msg proto.AgentMessage, channel str
 
 	// Resolve `@`-mention file references: the browser only sends a
 	// file_path, so read the content server-side so the agent can consume it.
-	// Only touch WorkingDir when there are attachments (a nil Cfg in tests
-	// must not panic on the empty case).
+	// Only touch WorkingDir when there are attachments, and only when a store
+	// is attached: a nil Cfg in tests must not panic. Without a store a
+	// file_path reference resolves against nothing, so it is refused instead.
 	attachments := msg.Attachments
 	if len(msg.Attachments) > 0 {
+		workingDir := ""
+		if ws.Cfg != nil {
+			workingDir = ws.Cfg.WorkingDir()
+		}
 		var err error
-		if attachments, err = resolveAttachments(ws.Cfg.WorkingDir(), msg.Attachments); err != nil {
+		if attachments, err = resolveAttachments(workingDir, msg.Attachments); err != nil {
 			return err
 		}
 		// Hand the resolved content to the dispatched run: runAgent reads
