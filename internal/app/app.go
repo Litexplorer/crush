@@ -58,6 +58,10 @@ type UpdateAvailableMsg struct {
 	IsDevelopment  bool
 }
 
+// CatalogsRefreshedMsg is sent when a provider catalog fetched after
+// startup changed the known models.
+type CatalogsRefreshedMsg struct{}
+
 type App struct {
 	Sessions    session.Service
 	Messages    message.Service
@@ -270,8 +274,10 @@ func New(ctx context.Context, conn *sql.DB, store *config.ConfigStore, skillsMgr
 		func(ctx context.Context) error { return mcp.Close(ctx) },
 	)
 
-	// TODO: remove the concept of agent config, most likely.
-	if !cfg.IsConfigured() {
+	// TODO: remove the concept of agent config, most likely. A provider
+	// that is configured but waiting on a sign-in has no credential to
+	// build a client with, so the agent starts once the sign-in lands.
+	if !cfg.IsConfigured() || !cfg.HasUsableSelection() {
 		slog.Warn("No agent configuration found")
 		return app
 	}
@@ -299,6 +305,7 @@ func (app *App) refreshCatalogs(ctx context.Context, coordinator agent.Coordinat
 	if err := coordinator.UpdateModels(ctx); err != nil {
 		slog.Warn("Failed to update agent models after discovery", "error", err)
 	}
+	app.SendEvent(CatalogsRefreshedMsg{})
 }
 
 // Config returns the pure-data configuration.

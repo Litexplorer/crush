@@ -319,7 +319,6 @@ type UpdateSessionParams struct {
 	SummaryMessageID    sql.NullString `json:"summary_message_id"`
 	Cost                float64        `json:"cost"`
 	Todos               sql.NullString `json:"todos"`
-	Channel             sql.NullString `json:"channel"`
 	ID                  string         `json:"id"`
 }
 
