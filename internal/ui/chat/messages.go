@@ -378,6 +378,9 @@ func (a *AssistantInfoItem) RawRender(width int) string {
 
 // Render implements MessageItem.
 func (a *AssistantInfoItem) Render(width int) string {
+	if width <= MessageLeftPaddingTotal {
+		return ""
+	}
 	// AssistantInfoItem uses a single, state-independent prefix; key 0
 	// is sufficient. The cache is invalidated whenever the underlying
 	// cachedMessageItem render is cleared.
@@ -411,19 +414,24 @@ func (a *AssistantInfoItem) modelDisplayName() string {
 
 func (a *AssistantInfoItem) renderContent(width int) string {
 	finishData := a.message.FinishPart()
-	if finishData == nil {
+	if finishData == nil || width <= 0 {
 		return ""
 	}
 	finishTime := time.Unix(finishData.Time, 0)
 	duration := finishTime.Sub(a.lastUserMessageTime)
-	infoMsg := a.sty.Messages.AssistantInfoDuration.Render(fmt.Sprintf("in %s", duration))
-	// 速率与左边耗时口径不同：左边是含等待的回合墙钟（等 provider、跑工具都算），
-	// 速率只除以 Finish part 里记录的真实吐字耗时，因而不会被工具执行稀释。
-	// 这份记账随消息落库，重启后重开会话读到的是同一个数；老消息没有这份记账
-	// （字段为 0）时不显示速率。
-	if seconds := float64(finishData.GenerationMS) / 1000; finishData.OutputTokens > 0 && seconds >= 0.1 {
-		rate := a.sty.Messages.AssistantInfoDuration.Render(fmt.Sprintf("%.0f tok/s", float64(finishData.OutputTokens)/seconds))
-		infoMsg = fmt.Sprintf("%s · %s", infoMsg, rate)
+	// 没有完成时间（老消息、错误/取消）或完成时间早于提问时不显示耗时，
+	// 否则会渲染出巨额的负时长。
+	infoMsg := ""
+	if finishData.Time > 0 && duration >= 0 {
+		infoMsg = a.sty.Messages.AssistantInfoDuration.Render(fmt.Sprintf("in %s", duration))
+		// 速率与左边耗时口径不同：左边是含等待的回合墙钟（等 provider、跑工具都算），
+		// 速率只除以 Finish part 里记录的真实吐字耗时，因而不会被工具执行稀释。
+		// 这份记账随消息落库，重启后重开会话读到的是同一个数；老消息没有这份记账
+		// （字段为 0）时不显示速率。
+		if seconds := float64(finishData.GenerationMS) / 1000; finishData.OutputTokens > 0 && seconds >= 0.1 {
+			rate := a.sty.Messages.AssistantInfoDuration.Render(fmt.Sprintf("%.0f tok/s", float64(finishData.OutputTokens)/seconds))
+			infoMsg = fmt.Sprintf("%s · %s", infoMsg, rate)
+		}
 	}
 	// The final turn of a prompt keeps the full footer (duration and
 	// separator line); intermediate turns render a compact header. A
@@ -463,11 +471,20 @@ func (a *AssistantInfoItem) renderContent(width int) string {
 		providerName = providerConfig.Name
 	}
 	provider := a.sty.Messages.AssistantInfoProvider.Render(fmt.Sprintf("via %s", providerName))
-	assistant := fmt.Sprintf("%s %s %s %s", icon, modelFormatted, provider, infoMsg)
+	assistant := fmt.Sprintf("%s %s %s", icon, modelFormatted, provider)
+	if infoMsg != "" {
+		assistant += " " + infoMsg
+	}
+	if finishData.Time > 0 {
+		completedAt := time.Unix(finishData.Time, 0)
+		if stamp := a.cfg.TimestampFormat().Format(completedAt, time.Now()); stamp != "" {
+			assistant += " " + a.sty.Messages.AssistantInfoDuration.Render("• "+stamp)
+		}
+	}
 	if savings != "" {
 		assistant = fmt.Sprintf("%s %s", assistant, savings)
 	}
-	return common.Section(a.sty, assistant, width)
+	return lipgloss.NewStyle().Width(width).Render(common.Section(a.sty, assistant, width))
 }
 
 // ChannelInfoID returns a stable ID for channel-info items.
