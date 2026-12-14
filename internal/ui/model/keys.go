@@ -91,6 +91,7 @@ type KeyMap struct {
 	Tab              key.Binding
 	ToggleYolo       key.Binding
 	ShiftTab         key.Binding
+	ModeMenu         key.Binding
 	// ToggleManualScroll toggles manual scroll mode. It is intentionally not
 	// exposed in the bottom help bar (no WithHelp); the shortcut is shown in
 	// the commands palette instead.
@@ -149,6 +150,10 @@ func DefaultKeyMap() KeyMap {
 		ShiftTab: key.NewBinding(
 			key.WithKeys("shift+tab"),
 			key.WithHelp("shift+tab", "mode"),
+		),
+		ModeMenu: key.NewBinding(
+			key.WithKeys("alt+m"),
+			key.WithHelp("alt+m", "modes"),
 		),
 	}
 

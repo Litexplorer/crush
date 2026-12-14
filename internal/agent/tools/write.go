@@ -124,13 +124,11 @@ func NewWriteTool(
 				return fantasy.ToolResponse{}, err
 			}
 			if !p {
-				resp := NewPermissionDeniedResponse()
-				resp = fantasy.WithResponseMetadata(resp, WriteResponseMetadata{
+				return NewPermissionDeniedResponse(WriteResponseMetadata{
 					Diff:      diff,
 					Additions: additions,
 					Removals:  removals,
-				})
-				return resp, nil
+				}), nil
 			}
 
 			// Prefer a client-attached file system for writes (US-014);

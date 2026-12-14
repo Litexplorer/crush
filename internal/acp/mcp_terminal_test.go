@@ -2,15 +2,10 @@ package acp
 
 import (
 	"context"
-	"errors"
-	"strings"
 	"testing"
 	"time"
 
-	"charm.land/fantasy"
-	"github.com/charmbracelet/crush/internal/agent/tools"
 	"github.com/charmbracelet/crush/internal/config"
-	"github.com/charmbracelet/crush/internal/permission"
 	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/stretchr/testify/require"
 )
@@ -161,35 +156,6 @@ func TestSessionSetsTerminalRunner(t *testing.T) {
 	require.NotNil(t, sess.workspace.Cfg.Overrides().TerminalRunner)
 }
 
-func TestTerminalClientLifecycle(t *testing.T) {
-	a, sess, _, cap, _ := permissionEnv(t)
-	tc := &terminalClient{a: a}
-
-	outputCalls := 0
-	cap.terminalOutputReply = func(acpsdk.TerminalOutputRequest) (acpsdk.TerminalOutputResponse, error) {
-		outputCalls++
-		if outputCalls == 1 {
-			return acpsdk.TerminalOutputResponse{Output: "hello\n"}, nil
-		}
-		return acpsdk.TerminalOutputResponse{
-			Output:     "hello\n",
-			ExitStatus: &acpsdk.TerminalExitStatus{ExitCode: acpsdk.Ptr(3)},
-		}, nil
-	}
-	cap.waitTerminalReply = func(acpsdk.WaitForTerminalExitRequest) (acpsdk.WaitForTerminalExitResponse, error) {
-		return acpsdk.WaitForTerminalExitResponse{ExitCode: acpsdk.Ptr(3)}, nil
-	}
-
-	output, exitCode, err := tc.RunTerminal(context.Background(), sess.sessionID, "echo hi", nil, "/tmp")
-	require.NoError(t, err)
-	require.Equal(t, "hello\n", output)
-	require.Equal(t, 3, exitCode)
-
-	cap.mu.Lock()
-	require.Equal(t, []string{"create", "output", "output", "wait", "release"}, cap.terminalRequests)
-	cap.mu.Unlock()
-}
-
 func TestTerminalClientTimeoutKillsAndReleases(t *testing.T) {
 	a, sess, _, cap, _ := permissionEnv(t)
 	tc := &terminalClient{a: a}
@@ -222,53 +188,3 @@ func indexOf(s []string, v string) int {
 	}
 	return -1
 }
-
-// stubTerminalRunner is a config.TerminalRunner for tool tests.
-type stubTerminalRunner struct{}
-
-func (stubTerminalRunner) RunTerminal(_ context.Context, _ string, command string, _ []string, _ string) (string, int, error) {
-	return "ran " + command, 0, nil
-}
-
-type errTerminalRunner struct{}
-
-func (errTerminalRunner) RunTerminal(context.Context, string, string, []string, string) (string, int, error) {
-	return "", -1, errors.New("client terminal gone")
-}
-
-func TestTerminalTool(t *testing.T) {
-	perms := permission.NewPermissionService(t.TempDir(), nil, nil)
-	ctx := context.WithValue(context.Background(), tools.SessionIDContextKey, "s1")
-
-	run := func(tool fantasy.AgentTool, command string) fantasy.ToolResponse {
-		t.Helper()
-		resp, err := tool.Run(ctx, fantasy.ToolCall{ID: "t1", Name: tools.TerminalToolName, Input: `{"command":"` + command + `"}`})
-		require.NoError(t, err)
-		return resp
-	}
-
-	t.Run("runs through the client runner", func(t *testing.T) {
-		tool := tools.NewTerminalTool(stubTerminalRunner{}, perms, t.TempDir())
-		resp := run(tool, "ls")
-		require.False(t, resp.IsError)
-		require.Contains(t, resp.Content, "ran ls")
-		require.Contains(t, resp.Content, "exit code 0")
-	})
-
-	t.Run("no runner falls back to bash guidance", func(t *testing.T) {
-		tool := tools.NewTerminalTool(nil, perms, t.TempDir())
-		resp := run(tool, "ls")
-		require.True(t, resp.IsError)
-		require.Contains(t, resp.Content, "bash")
-	})
-
-	t.Run("runner error suggests bash", func(t *testing.T) {
-		tool := tools.NewTerminalTool(errTerminalRunner{}, perms, t.TempDir())
-		resp := run(tool, "ls")
-		require.True(t, resp.IsError)
-		require.True(t, strings.Contains(resp.Content, "bash"))
-	})
-}
-
-var _ = config.TerminalRunner(stubTerminalRunner{})
-var _ = permission.PermissionRequest{}

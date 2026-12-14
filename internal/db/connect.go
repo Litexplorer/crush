@@ -168,6 +168,13 @@ func Connect(ctx context.Context, dataDir string, opts ...ConnectOption) (*sql.D
 		return nil, fmt.Errorf("failed to initialize goose: %w", err)
 	}
 
+	if err := reconcileRedatedMigrations(ctx, conn); err != nil {
+		conn.Close()
+		releaseLock()
+		slog.Error("Failed to reconcile migrations", "error", err)
+		return nil, fmt.Errorf("failed to reconcile migrations: %w", err)
+	}
+
 	// A branching fork can leave a database at a version newer than a
 	// migration that only exists upstream. goose refuses to start in that
 	// case, so allow out-of-order migrations and let the missing ones be

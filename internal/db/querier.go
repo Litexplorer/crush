@@ -10,12 +10,15 @@ import (
 )
 
 type Querier interface {
+	CountLedgerEntries(ctx context.Context, sessionID string) (int64, error)
 	CreateFile(ctx context.Context, arg CreateFileParams) (File, error)
+	CreateLedgerEntry(ctx context.Context, arg CreateLedgerEntryParams) (int64, error)
 	// seq is assigned here rather than by a trigger so the RETURNING row already
 	// carries it: it is the paging cursor clients get back.
 	CreateMessage(ctx context.Context, arg CreateMessageParams) (Message, error)
 	CreateSession(ctx context.Context, arg CreateSessionParams) (Session, error)
 	DeleteFile(ctx context.Context, id string) error
+	DeleteLedgerEntry(ctx context.Context, id string) error
 	DeleteMCPDisabledServer(ctx context.Context, name string) error
 	DeleteMCPEnabledServer(ctx context.Context, name string) error
 	DeleteMessage(ctx context.Context, id string) error
@@ -62,6 +65,7 @@ type Querier interface {
 	// within the same second; callers dedupe per session and keep the lowest id.
 	ListFirstUserMessagesBySession(ctx context.Context) ([]ListFirstUserMessagesBySessionRow, error)
 	ListLatestSessionFiles(ctx context.Context, sessionID string) ([]File, error)
+	ListLedgerEntries(ctx context.Context, sessionID string) ([]CompactionLedger, error)
 	ListMCPDisabledServers(ctx context.Context) ([]string, error)
 	ListMCPEnabledServers(ctx context.Context) ([]string, error)
 	ListMessagesBySession(ctx context.Context, sessionID string) ([]Message, error)
@@ -82,6 +86,7 @@ type Querier interface {
 	ListSkillsEnabled(ctx context.Context) ([]string, error)
 	// Backs prompt history, which steps back one entry at a time.
 	ListUserMessagesBySession(ctx context.Context, sessionID string) ([]Message, error)
+	MaxLedgerSeq(ctx context.Context, sessionID string) (int64, error)
 	RecordFileRead(ctx context.Context, arg RecordFileReadParams) error
 	RenameSession(ctx context.Context, arg RenameSessionParams) error
 	SearchMessages(ctx context.Context, arg SearchMessagesParams) ([]SearchMessagesRow, error)

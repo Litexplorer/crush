@@ -56,6 +56,9 @@ SET
     cache_write_tokens = ?,
     uncached_input_tokens = ?,
     summary_message_id = ?,
+    summary_cut_message_id = ?,
+    prev_summary_message_id = ?,
+    prev_summary_cut_message_id = ?,
     cost = ?,
     todos = ?
 WHERE id = ?

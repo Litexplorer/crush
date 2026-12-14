@@ -9,6 +9,7 @@ import (
 	"charm.land/fantasy"
 	"github.com/charmbracelet/crush/internal/agent"
 	"github.com/charmbracelet/crush/internal/app"
+	"github.com/charmbracelet/crush/internal/compaction"
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/message"
 	"github.com/charmbracelet/crush/internal/proto"
@@ -44,17 +45,25 @@ func (c *streamScriptCoordinator) SetHostContext(proto.HostContext)        {}
 func (c *streamScriptCoordinator) HostContext() proto.HostContext {
 	return proto.HostContext{}
 }
-func (c *streamScriptCoordinator) IsSessionBusy(string) bool                     { return false }
-func (c *streamScriptCoordinator) IsBusy() bool                                  { return false }
-func (c *streamScriptCoordinator) QueuedPrompts(string) int                      { return 0 }
-func (c *streamScriptCoordinator) QueuedPromptsList(string) []string             { return nil }
-func (c *streamScriptCoordinator) ClearQueue(string)                             {}
-func (c *streamScriptCoordinator) Summarize(context.Context, string) error       { return nil }
-func (c *streamScriptCoordinator) Model() agent.Model                            { return agent.Model{} }
-func (c *streamScriptCoordinator) UpdateModels(context.Context) error            { return nil }
-func (c *streamScriptCoordinator) GenerateTitle(context.Context, string, string) {}
-func (c *streamScriptCoordinator) SetMainAgent(string) error                     { return nil }
-func (c *streamScriptCoordinator) MainAgent() string                             { return "coder" }
+func (c *streamScriptCoordinator) IsSessionBusy(string) bool                              { return false }
+func (c *streamScriptCoordinator) IsBusy() bool                                           { return false }
+func (c *streamScriptCoordinator) QueuedPrompts(string) int                               { return 0 }
+func (c *streamScriptCoordinator) QueuedPromptsList(string) []string                      { return nil }
+func (c *streamScriptCoordinator) ClearQueue(string)                                      {}
+func (c *streamScriptCoordinator) DiscardSummarize(context.Context, string, string) error { return nil }
+func (c *streamScriptCoordinator) RestoreSummarize(context.Context, string) error         { return nil }
+func (c *streamScriptCoordinator) SummarizePreview(context.Context, string, string) (compaction.Preview, error) {
+	return compaction.Preview{}, nil
+}
+func (c *streamScriptCoordinator) ConfirmSummarize(context.Context, string, compaction.Preview) error {
+	return nil
+}
+func (c *streamScriptCoordinator) Summarize(context.Context, string, string) error { return nil }
+func (c *streamScriptCoordinator) Model() agent.Model                              { return agent.Model{} }
+func (c *streamScriptCoordinator) UpdateModels(context.Context) error              { return nil }
+func (c *streamScriptCoordinator) GenerateTitle(context.Context, string, string)   {}
+func (c *streamScriptCoordinator) SetMainAgent(string) error                       { return nil }
+func (c *streamScriptCoordinator) MainAgent() string                               { return "coder" }
 func (c *streamScriptCoordinator) SessionModel(context.Context, string) (agent.Model, error) {
 	return agent.Model{}, nil
 }
