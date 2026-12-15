@@ -50,6 +50,7 @@ import (
 	"github.com/charmbracelet/crush/internal/permission"
 	"github.com/charmbracelet/crush/internal/proto"
 	"github.com/charmbracelet/crush/internal/pubsub"
+	"github.com/charmbracelet/crush/internal/redact"
 	"github.com/charmbracelet/crush/internal/session"
 	"github.com/charmbracelet/crush/internal/stringext"
 	"github.com/charmbracelet/crush/internal/version"
@@ -831,6 +832,10 @@ func (a *sessionAgent) Run(ctx context.Context, call SessionAgentCall) (result *
 	if call.Model.Model == nil {
 		call.Model = a.models().Large
 	}
+	if a.cfg != nil {
+		ctx = redact.WithEnabled(ctx, a.cfg.Config().Options.SecretsRedacted())
+	}
+	call.Attachments = hideAttachmentSecrets(ctx, call.Attachments)
 
 	// genCtx/cancel are the run context and its cancel func, created under
 	// the per-session dispatch mutex below so a concurrent Cancel can observe
@@ -2272,6 +2277,18 @@ func sessionHeaders(sessionID, affinityHeader string) map[string]string {
 	return headers
 }
 
+// hideAttachmentSecrets returns attachments with the secrets in the text
+// ones hidden, leaving the caller's slice alone.
+func hideAttachmentSecrets(ctx context.Context, attachments []message.Attachment) []message.Attachment {
+	out := slices.Clone(attachments)
+	for i, a := range out {
+		if a.IsText() {
+			out[i].Content = []byte(redact.Secrets(ctx, string(a.Content)))
+		}
+	}
+	return out
+}
+
 func (a *sessionAgent) createUserMessage(ctx context.Context, call SessionAgentCall, modelContext string) (message.Message, error) {
 	if call.Report != nil {
 		return a.messages.Create(ctx, call.SessionID, message.CreateMessageParams{
@@ -2730,6 +2747,22 @@ func hasUserTextMessage(msgs []message.Message) bool {
 	return false
 }
 
+// titleProviderOptions returns the provider_options the user configured for
+// model, so a title call honors them (e.g. turning thinking off) without
+// picking up the reasoning settings a normal run adds. Nil when the agent
+// has no config store.
+func (a *sessionAgent) titleProviderOptions(model Model) fantasy.ProviderOptions {
+	if a.cfg == nil {
+		return nil
+	}
+	cfg := a.cfg.Config()
+	if cfg == nil {
+		return nil
+	}
+	providerCfg, _ := cfg.Providers.Get(model.ModelCfg.Provider)
+	return userProviderOptions(model, providerCfg)
+}
+
 // GenerateTitle generates a session title based on the initial prompt.
 func (a *sessionAgent) GenerateTitle(ctx context.Context, sessionID string, userPrompt string) {
 	ctx, endTitle := a.titles.begin(ctx)
@@ -2809,9 +2842,12 @@ func (a *sessionAgent) generateTitle(ctx context.Context, sessionID string, user
 		systemPromptPrefix = attempt.model.SystemPromptPrefix
 		agent := newAgent(attempt.model.Model, titlePrompt, tok)
 		// The small and large models may sit on different providers, so
-		// each attempt carries its own provider's session headers.
-		streamCall.Headers = sessionHeaders(sessionID, attempt.model.SessionAffinityHeader)
-		resp, err = agent.Stream(ctx, streamCall)
+		// each attempt carries its own provider's session headers and
+		// provider options.
+		call := streamCall
+		call.Headers = sessionHeaders(sessionID, attempt.model.SessionAffinityHeader)
+		call.ProviderOptions = a.titleProviderOptions(attempt.model)
+		resp, err = agent.Stream(ctx, call)
 		if err == nil && resp.Response.FinishReason != fantasy.FinishReasonLength {
 			model = attempt.model
 			slog.Debug("Generated title with " + attempt.name + " model")
