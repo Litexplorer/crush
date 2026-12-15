@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 
+	"github.com/charmbracelet/crush/internal/agent/tools"
 	"github.com/charmbracelet/crush/internal/proto"
 	"github.com/charmbracelet/crush/internal/redact"
 	"github.com/charmbracelet/crush/internal/shell"
@@ -93,4 +94,37 @@ func (ws *Workspace) terminalClient(sessionID, preferred string) (string, error)
 		return "", terminal.ErrUnavailable
 	}
 	return picked, nil
+}
+
+// localTerminalHost is a terminal service with a live UI attached to this
+// process. It lets the server run interactive terminal actions itself on
+// behalf of a web client, which has no shell of its own.
+var localTerminalHost = func() terminal.Service {
+	s := terminal.NewService()
+	s.SetAvailable(true)
+	return s
+}()
+
+// ExecTerminal runs one interactive terminal action in this process and
+// returns its outcome. Sessions live in the process-wide interactive session
+// manager, so consecutive calls address the same terminals.
+func (b *Backend) ExecTerminal(ctx context.Context, workspaceID string, req proto.TerminalExecRequest) (proto.TerminalExecResponse, error) {
+	ws, err := b.GetWorkspace(workspaceID)
+	if err != nil {
+		return proto.TerminalExecResponse{}, err
+	}
+	result, err := tools.ExecTerminal(ctx, localTerminalHost, ws.Path, terminal.Call{
+		SessionID:  req.SessionID,
+		ToolCallID: req.ToolCallID,
+		Op:         req.Op,
+		Params:     req.Params,
+	})
+	if err != nil {
+		return proto.TerminalExecResponse{}, err
+	}
+	return proto.TerminalExecResponse{
+		Content:  result.Content,
+		Metadata: result.Metadata,
+		IsError:  result.IsError,
+	}, nil
 }

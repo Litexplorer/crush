@@ -72,3 +72,24 @@ func (c *controllerV1) handlePostWorkspaceAgentSessionShellRecord(w http.Respons
 	}
 	w.WriteHeader(http.StatusOK)
 }
+
+// handlePostWorkspaceTerminalExec runs one interactive terminal action in
+// the server process on behalf of a web client.
+func (c *controllerV1) handlePostWorkspaceTerminalExec(w http.ResponseWriter, r *http.Request) {
+	var req proto.TerminalExecRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		c.server.logError(r, "Failed to decode request", "error", err)
+		jsonError(w, http.StatusBadRequest, "failed to decode request")
+		return
+	}
+	if req.Op == "" {
+		jsonError(w, http.StatusBadRequest, "op is required")
+		return
+	}
+	resp, err := c.backend.ExecTerminal(r.Context(), r.PathValue("id"), req)
+	if err != nil {
+		c.handleError(w, r, err)
+		return
+	}
+	jsonEncode(w, resp)
+}

@@ -316,16 +316,29 @@ func (w *ClientWorkspace) ListAllUserMessages(ctx context.Context) ([]message.Me
 	return protoToMessages(msgs), nil
 }
 
-// SearchMessages is not supported in client/server mode yet; it exists to
-// satisfy the Workspace interface.
+// SearchMessages searches messages across the workspace's sessions.
 func (w *ClientWorkspace) SearchMessages(ctx context.Context, query string, limit int) ([]message.SearchResult, error) {
-	return nil, errors.New("SearchMessages is not supported in client/server mode")
+	results, err := w.client.SearchMessages(ctx, w.workspaceID(), query, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]message.SearchResult, len(results))
+	for i, res := range results {
+		out[i] = message.SearchResult{
+			Message:      protoToMessage(res.Message),
+			SessionTitle: res.SessionTitle,
+		}
+	}
+	return out, nil
 }
 
-// DeleteTurn is not supported in client/server mode yet; it exists to
-// satisfy the Workspace interface.
+// DeleteTurn deletes the complete user turn containing anchorMessageID.
+// The removed messages arrive back over the SSE stream.
 func (w *ClientWorkspace) DeleteTurn(ctx context.Context, sessionID string, anchorMessageID string) ([]message.Message, error) {
-	return nil, errors.New("DeleteTurn is not supported in client/server mode")
+	if err := w.client.DeleteTurn(ctx, w.workspaceID(), sessionID, anchorMessageID); err != nil {
+		return nil, err
+	}
+	return nil, nil
 }
 
 // -- Agent --

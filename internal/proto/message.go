@@ -740,3 +740,15 @@ func (a *Attachment) UnmarshalJSON(data []byte) error {
 	a.Content = content
 	return nil
 }
+
+// MessageSearchResult is a message matched by a cross-session search along
+// with the title of the session it belongs to.
+type MessageSearchResult struct {
+	Message      Message `json:"message"`
+	SessionTitle string  `json:"session_title,omitempty"`
+}
+
+// DeleteTurnResponse reports the messages removed when a turn is deleted.
+type DeleteTurnResponse struct {
+	MessageIDs []string `json:"message_ids"`
+}

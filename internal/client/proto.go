@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/charmbracelet/crush/internal/config"
@@ -1333,6 +1334,41 @@ func (c *Client) LSPStopAll(ctx context.Context, id string) error {
 	defer rsp.Body.Close()
 	if rsp.StatusCode != http.StatusOK {
 		return fmt.Errorf("failed to stop LSPs: status code %d", rsp.StatusCode)
+	}
+	return nil
+}
+
+// SearchMessages searches messages across a workspace's sessions.
+func (c *Client) SearchMessages(ctx context.Context, id, query string, limit int) ([]proto.MessageSearchResult, error) {
+	params := url.Values{}
+	params.Set("q", query)
+	if limit > 0 {
+		params.Set("limit", strconv.Itoa(limit))
+	}
+	rsp, err := c.get(ctx, fmt.Sprintf("/workspaces/%s/messages/search?%s", id, params.Encode()), nil, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to search messages: %w", err)
+	}
+	defer rsp.Body.Close()
+	if err := checkStatus(rsp); err != nil {
+		return nil, fmt.Errorf("failed to search messages: %w", err)
+	}
+	var results []proto.MessageSearchResult
+	if err := json.NewDecoder(rsp.Body).Decode(&results); err != nil {
+		return nil, fmt.Errorf("failed to decode search results: %w", err)
+	}
+	return results, nil
+}
+
+// DeleteTurn deletes the complete user turn containing anchorMessageID.
+func (c *Client) DeleteTurn(ctx context.Context, id, sessionID, anchorMessageID string) error {
+	rsp, err := c.delete(ctx, fmt.Sprintf("/workspaces/%s/agent/sessions/%s/messages/%s", id, sessionID, url.PathEscape(anchorMessageID)), nil, nil)
+	if err != nil {
+		return fmt.Errorf("failed to delete turn: %w", err)
+	}
+	defer rsp.Body.Close()
+	if err := checkStatus(rsp); err != nil {
+		return fmt.Errorf("failed to delete turn: %w", err)
 	}
 	return nil
 }

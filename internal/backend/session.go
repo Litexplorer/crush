@@ -341,3 +341,17 @@ func (b *Backend) SearchMessages(ctx context.Context, workspaceID, query string,
 
 	return ws.Messages.SearchMessages(ctx, query, limit)
 }
+
+// DeleteTurn deletes the complete user turn containing anchorMessageID.
+// Debounced message updates are flushed first so the turn boundary is
+// resolved against the latest state.
+func (b *Backend) DeleteTurn(ctx context.Context, workspaceID, sessionID, anchorMessageID string) ([]message.Message, error) {
+	ws, err := b.GetWorkspace(workspaceID)
+	if err != nil {
+		return nil, err
+	}
+	if err := ws.Messages.FlushAll(ctx); err != nil {
+		return nil, err
+	}
+	return ws.Messages.DeleteTurn(ctx, sessionID, anchorMessageID)
+}

@@ -57,6 +57,28 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 			Description("Restores the messages the session's latest checkpoint replaced and discards the checkpoint. A session with nothing to undo reports an error.").
 			Fails(400, 404, 500).
 			Handle(c.handleDeleteWorkspaceAgentSessionSummarize),
+		apigen.Delete("/v1/workspaces/{id}/agent/sessions/{sid}/messages/{mid}").
+			Summary("Delete a turn").
+			Description("Deletes the complete user turn containing the anchor message.").
+			Tags("agent").
+			PathParam("id", "Workspace ID").
+			PathParam("sid", "Session ID").
+			PathParam("mid", "Anchor message ID").
+			Responds(proto.DeleteTurnResponse{}).
+			Fails(400, 404, 500).
+			Handle(c.handleDeleteWorkspaceAgentSessionMessageTurn),
+
+		apigen.Get("/v1/workspaces/{id}/messages/search").
+			Summary("Search messages").
+			Description("Searches messages across the workspace's sessions.").
+			Tags("agent").
+			PathParam("id", "Workspace ID").
+			RequiredQueryParam("q", "Search query").
+			QueryParam("limit", "Maximum results (default 50, max 200)").
+			Responds([]proto.MessageSearchResult{}).
+			Fails(404, 500).
+			Handle(c.handleGetWorkspaceMessageSearch),
+
 		apigen.Delete("/v1/clients/{client_id}").
 			Summary("Retire a client").
 			Description("Releases every claim the client holds.").
@@ -391,6 +413,14 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 			Fails(404, 500).
 			Handle(c.handlePostWorkspaceLSPStopAll),
 
+		apigen.Get("/v1/workspaces/{id}/permissions/mode").
+			Summary("Get permission mode").
+			Tags("permissions").
+			PathParam("id", "Workspace ID").
+			Responds(proto.PermissionModeResponse{}).
+			Fails(404, 500).
+			Handle(c.handleGetWorkspacePermissionsMode),
+
 		apigen.Post("/v1/workspaces/{id}/permissions/mode").
 			Summary("Set permission mode").
 			Tags("permissions").
@@ -509,6 +539,16 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 			Responds(proto.TerminalResponse{}).
 			Fails(400, 404, 500).
 			Handle(c.handlePostWorkspaceTerminalResult),
+
+		apigen.Post("/v1/workspaces/{id}/terminal/exec").
+			Summary("Run terminal action").
+			Description("Runs one interactive terminal action in the server process for a client without a local shell.").
+			Tags("terminal").
+			PathParam("id", "Workspace ID").
+			Accepts(proto.TerminalExecRequest{}).
+			Responds(proto.TerminalExecResponse{}).
+			Fails(400, 404, 500).
+			Handle(c.handlePostWorkspaceTerminalExec),
 
 		apigen.Get("/v1/workspaces/{id}/agent").
 			Summary("Get agent info").

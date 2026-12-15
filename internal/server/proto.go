@@ -1238,3 +1238,59 @@ func jsonError(w http.ResponseWriter, status int, message string) {
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(proto.Error{Message: message})
 }
+
+// handleGetWorkspacePermissionsMode reports the permission mode a
+// workspace currently enforces.
+func (c *controllerV1) handleGetWorkspacePermissionsMode(w http.ResponseWriter, r *http.Request) {
+	mode, err := c.backend.PermissionMode(r.PathValue("id"))
+	if err != nil {
+		c.handleError(w, r, err)
+		return
+	}
+	jsonEncode(w, proto.PermissionModeResponse{Mode: proto.PermissionModeToProto(mode)})
+}
+
+// handleGetWorkspaceMessageSearch searches messages across the workspace's
+// sessions and returns them with their session titles.
+func (c *controllerV1) handleGetWorkspaceMessageSearch(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	query := strings.TrimSpace(r.URL.Query().Get("q"))
+	if query == "" {
+		jsonEncode(w, []proto.MessageSearchResult{})
+		return
+	}
+	limit := 50
+	if raw := r.URL.Query().Get("limit"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			limit = min(n, 200)
+		}
+	}
+	results, err := c.backend.SearchMessages(r.Context(), id, query, limit)
+	if err != nil {
+		c.handleError(w, r, err)
+		return
+	}
+	out := make([]proto.MessageSearchResult, 0, len(results))
+	for _, res := range results {
+		out = append(out, proto.MessageSearchResult{
+			Message:      messageToProto(res.Message),
+			SessionTitle: res.SessionTitle,
+		})
+	}
+	jsonEncode(w, out)
+}
+
+// handleDeleteWorkspaceAgentSessionMessageTurn deletes the complete user
+// turn containing the given anchor message.
+func (c *controllerV1) handleDeleteWorkspaceAgentSessionMessageTurn(w http.ResponseWriter, r *http.Request) {
+	deleted, err := c.backend.DeleteTurn(r.Context(), r.PathValue("id"), r.PathValue("sid"), r.PathValue("mid"))
+	if err != nil {
+		c.handleError(w, r, err)
+		return
+	}
+	ids := make([]string, 0, len(deleted))
+	for _, m := range deleted {
+		ids = append(ids, m.ID)
+	}
+	jsonEncode(w, proto.DeleteTurnResponse{MessageIDs: ids})
+}

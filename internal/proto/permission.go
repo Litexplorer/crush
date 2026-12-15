@@ -202,3 +202,9 @@ func unmarshalToolParams(toolName string, raw json.RawMessage) (any, error) {
 		return generic, nil
 	}
 }
+
+// PermissionModeResponse reports the permission mode a workspace currently
+// enforces.
+type PermissionModeResponse struct {
+	Mode WorkspacePermissionMode `json:"mode"`
+}
