@@ -47,9 +47,50 @@ func (c *coordinator) resolveModelOverride(params AgentDispatchParams, parentMod
 	}
 	catwalkModel, refusal := c.availableModel(sel)
 	if refusal == "" {
+		sel.MaxTokens = c.overrideMaxTokens(sel, parentModel, catwalkModel)
 		refusal = applyReasoning(&sel, catwalkModel, reasoning)
 	}
 	return sel, true, refusal
+}
+
+// overrideMaxTokens keeps an explicit max_tokens setting from surviving a
+// model override. A fresh override selection has no settings of its own, so
+// without this it would fall through subAgentCall to the catalog default
+// (typically 8192) instead of the configured cap.
+func (c *coordinator) overrideMaxTokens(sel config.SelectedModel, parentModel Model, catwalkModel catwalk.Model) int64 {
+	if sel.MaxTokens > 0 {
+		return sel.MaxTokens
+	}
+	cfg := c.cfg.Config()
+	// A configured selection for the same provider/model is the most
+	// specific source: it already carries either the explicit max_tokens or
+	// the target model's own default.
+	candidates := []config.SelectedModel{parentModel.ModelCfg}
+	for _, slot := range []config.SelectedModelType{config.SelectedModelTypeLarge, config.SelectedModelTypeSmall} {
+		if def, ok := cfg.Models[slot]; ok {
+			candidates = append(candidates, def)
+		}
+	}
+	for _, cand := range candidates {
+		if cand.Provider == sel.Provider && cand.Model == sel.Model && cand.MaxTokens > 0 {
+			return cand.MaxTokens
+		}
+	}
+	// An explicit max_tokens on a configured slot differs from that slot's
+	// catalog default; carry it across so overrides honor the user's cap.
+	for _, slot := range []config.SelectedModelType{config.SelectedModelTypeLarge, config.SelectedModelTypeSmall} {
+		cand, ok := cfg.Models[slot]
+		if !ok || cand.MaxTokens <= 0 {
+			continue
+		}
+		if cm := cfg.GetModel(cand.Provider, cand.Model); cm != nil && cand.MaxTokens != cm.DefaultMaxTokens {
+			return cand.MaxTokens
+		}
+	}
+	if parentModel.ModelCfg.MaxTokens > 0 && parentModel.ModelCfg.MaxTokens != parentModel.CatwalkCfg.DefaultMaxTokens {
+		return parentModel.ModelCfg.MaxTokens
+	}
+	return catwalkModel.DefaultMaxTokens
 }
 
 // availableModel finds a selection's model among what the catalog would list.

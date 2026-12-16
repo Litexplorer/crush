@@ -99,7 +99,7 @@ func TestResolveModelOverride(t *testing.T) {
 			params:  AgentDispatchParams{Model: "mock-model"},
 			parent:  parent,
 			wantOK:  true,
-			wantSel: config.SelectedModel{Provider: "mock", Model: "mock-model"},
+			wantSel: config.SelectedModel{Provider: "mock", Model: "mock-model", MaxTokens: 128},
 		},
 		{
 			name:    "model only with no parent model is refused",
@@ -110,7 +110,7 @@ func TestResolveModelOverride(t *testing.T) {
 			name:    "model and provider are explicit",
 			params:  AgentDispatchParams{Model: "other-model", Provider: "other"},
 			wantOK:  true,
-			wantSel: config.SelectedModel{Provider: "other", Model: "other-model"},
+			wantSel: config.SelectedModel{Provider: "other", Model: "other-model", MaxTokens: 128},
 		},
 		{
 			name:    "unknown provider is refused",
@@ -133,7 +133,7 @@ func TestResolveModelOverride(t *testing.T) {
 			params:  AgentDispatchParams{Model: "mock-reasoner", Reasoning: "high"},
 			parent:  parent,
 			wantOK:  true,
-			wantSel: config.SelectedModel{Provider: "mock", Model: "mock-reasoner", ReasoningEffort: "high"},
+			wantSel: config.SelectedModel{Provider: "mock", Model: "mock-reasoner", ReasoningEffort: "high", MaxTokens: 128},
 		},
 		{
 			name:    "reasoning on a model that cannot reason is refused",
@@ -146,7 +146,7 @@ func TestResolveModelOverride(t *testing.T) {
 			params:  AgentDispatchParams{Model: "mock-thinker", Reasoning: "on"},
 			parent:  parent,
 			wantOK:  true,
-			wantSel: config.SelectedModel{Provider: "mock", Model: "mock-thinker", Think: true},
+			wantSel: config.SelectedModel{Provider: "mock", Model: "mock-thinker", Think: true, MaxTokens: 128},
 		},
 		{
 			name:    "an effort level for a model that only toggles is refused",
@@ -165,7 +165,7 @@ func TestResolveModelOverride(t *testing.T) {
 			params:  AgentDispatchParams{Model: "mock-thinker", Reasoning: "off"},
 			parent:  parent,
 			wantOK:  true,
-			wantSel: config.SelectedModel{Provider: "mock", Model: "mock-thinker"},
+			wantSel: config.SelectedModel{Provider: "mock", Model: "mock-thinker", MaxTokens: 128},
 		},
 		{
 			name:        "reasoning settings alone ride the subagent default model",
@@ -201,6 +201,79 @@ func TestResolveModelOverride(t *testing.T) {
 	}
 }
 
+func TestOverrideModelKeepsExplicitMaxTokens(t *testing.T) {
+	t.Parallel()
+	for _, target := range []struct {
+		name, model, provider string
+	}{
+		{"same model as configured large", "mock-reasoner", "mock"},
+		{"other model in the catalog", "other-model", "other"},
+	} {
+		t.Run(target.name, func(t *testing.T) {
+			t.Parallel()
+			c, env := newOverrideTestCoordinator(t)
+			cfg := c.cfg.Config()
+
+			// The target's catalog default is the 8192 that used to win,
+			// while the configured selection carries an explicit cap.
+			if target.provider == "other" {
+				other, ok := cfg.Providers.Get("other")
+				require.True(t, ok)
+				other.Models[0].DefaultMaxTokens = 8192
+				cfg.Providers.Set("other", other)
+			}
+			large := cfg.Models[config.SelectedModelTypeLarge]
+			large.MaxTokens = 4096
+			cfg.Models[config.SelectedModelTypeLarge] = large
+
+			parent, err := env.sessions.Create(t.Context(), "parent")
+			require.NoError(t, err)
+			agent, sel, ok, refusal := c.overrideDispatchAgent(t.Context(), accessRead, false, AgentDispatchParams{
+				Model:    target.model,
+				Provider: target.provider,
+			}, parent.ID)
+			require.Empty(t, refusal)
+			require.True(t, ok)
+			require.Equal(t, int64(4096), sel.MaxTokens)
+
+			call, err := c.subAgentCall(agent, "sub-session", "task")
+			require.NoError(t, err)
+			require.Equal(t, int64(4096), call.MaxOutputTokens)
+			require.NotEqual(t, int64(8192), call.MaxOutputTokens)
+		})
+	}
+}
+
+func TestOverrideSubAgentCallMaxTokensFallback(t *testing.T) {
+	t.Parallel()
+	c, env := newOverrideTestCoordinator(t)
+	cfg := c.cfg.Config()
+	other, ok := cfg.Providers.Get("other")
+	require.True(t, ok)
+	other.Models[0].DefaultMaxTokens = 8192
+	cfg.Providers.Set("other", other)
+
+	// Without an explicit cap, an override uses the target's own catalog
+	// default rather than another model's cap.
+	parent, err := env.sessions.Create(t.Context(), "parent")
+	require.NoError(t, err)
+	agent, sel, ok, refusal := c.overrideDispatchAgent(t.Context(), accessRead, false, AgentDispatchParams{
+		Model:    "other-model",
+		Provider: "other",
+	}, parent.ID)
+	require.Empty(t, refusal)
+	require.True(t, ok)
+	require.Equal(t, int64(8192), sel.MaxTokens)
+	call, err := c.subAgentCall(agent, "sub-session", "task")
+	require.NoError(t, err)
+	require.Equal(t, int64(8192), call.MaxOutputTokens)
+
+	// With no override, the configured subagent default keeps its max_tokens.
+	defaultCall, err := c.subAgentCall(&mockSessionAgent{model: c.subAgentModels().Large}, "sub-session", "task")
+	require.NoError(t, err)
+	require.Equal(t, int64(128), defaultCall.MaxOutputTokens)
+}
+
 // Reasoning settings alone ride the subagent's default model, so they are
 // refused when that model cannot reason.
 func TestResolveModelOverrideRidesNonReasoningSubDefault(t *testing.T) {
@@ -230,7 +303,7 @@ func TestOverrideDispatchAgent(t *testing.T) {
 	}, parent)
 	require.Empty(t, refusal)
 	require.True(t, ok)
-	require.Equal(t, config.SelectedModel{Provider: "other", Model: "other-model"}, sel)
+	require.Equal(t, config.SelectedModel{Provider: "other", Model: "other-model", MaxTokens: 128}, sel)
 	require.NotNil(t, agent)
 	require.Equal(t, "other-model", agent.Model().ModelCfg.Model)
 	require.Equal(t, "other", agent.Model().ModelCfg.Provider)
