@@ -292,3 +292,23 @@ func initGoose() error {
 
 	return gooseInitErr
 }
+
+// OpenReadOnly opens the SQLite database in dataDir without running
+// migrations or taking the data-directory lock. It is meant for inspecting
+// other projects' stored sessions from the overview; the caller closes the
+// returned connection.
+func OpenReadOnly(dataDir string) (*sql.DB, error) {
+	if dataDir == "" {
+		return nil, fmt.Errorf("data.dir is not set")
+	}
+	dbPath := filepath.Join(dataDir, "crush.db")
+	if _, err := os.Stat(dbPath); err != nil {
+		return nil, err
+	}
+	conn, err := openDBReadOnly(dbPath)
+	if err != nil {
+		return nil, err
+	}
+	conn.SetMaxOpenConns(1)
+	return conn, nil
+}

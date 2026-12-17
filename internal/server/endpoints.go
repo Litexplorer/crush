@@ -122,6 +122,36 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 			Fails(400, 500).
 			Handle(c.handleDeleteProjects),
 
+		apigen.Get("/v1/overview").
+			Summary("Get storage overview").
+			Description("Aggregates session counts, message counts, token usage, cost and "+
+				"data directory size across live workspaces and remembered projects, plus "+
+				"the oldest top-level sessions.").
+			Tags("overview").
+			QueryParam("oldest_limit", "Maximum oldest sessions to return (default 30, max 200)").
+			Responds(proto.Overview{}).
+			Fails(500).
+			Handle(c.handleGetOverview),
+
+		apigen.Get("/v1/overview/sessions").
+			Summary("List workspace sessions").
+			Description("Lists top-level sessions of the workspace identified by path, "+
+				"oldest last activity first.").
+			Tags("overview").
+			RequiredQueryParam("path", "Workspace or project path").
+			Responds([]proto.OverviewSession{}).
+			Fails(400, 404, 500).
+			Handle(c.handleGetOverviewSessions),
+
+		apigen.Delete("/v1/overview/sessions/{sid}").
+			Summary("Delete session from overview").
+			Description("Deletes a session and its subagent sessions from the workspace identified by path, live or offline.").
+			Tags("overview").
+			PathParam("sid", "Session ID").
+			RequiredQueryParam("path", "Workspace or project path").
+			Fails(400, 404, 500).
+			Handle(c.handleDeleteOverviewSession),
+
 		apigen.Post("/v1/workspaces").
 			Summary("Create workspace").
 			Tags("workspaces").
