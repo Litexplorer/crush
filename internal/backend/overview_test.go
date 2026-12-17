@@ -139,3 +139,107 @@ func TestOverviewAggregatesAndDeletes(t *testing.T) {
 
 	require.NotEmpty(t, liveWs.ID)
 }
+
+// TestOverviewTurnsAndDeleteEarliest verifies turn parsing skips report-only
+// user messages, deleting the earliest turns removes whole message ranges,
+// and at least one turn must remain.
+func TestOverviewTurnsAndDeleteEarliest(t *testing.T) {
+	t.Setenv("CRUSH_GLOBAL_DATA", t.TempDir())
+
+	b, _ := newTestBackend(t)
+	liveDir := filepath.Join(t.TempDir(), "live")
+	_, liveSessions := newOverviewWorkspace(t, b, liveDir, true)
+	liveDataDir := filepath.Join(liveDir, ".crush")
+	conn, err := db.Connect(t.Context(), liveDataDir)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Release(liveDataDir) })
+	messages := message.NewService(db.New(conn))
+
+	const sessionTitle = "turns"
+	// Build 3 conversation turns with a report-only user message between
+	// turn 1 and turn 2.
+	text := func(s string) message.ContentPart { return message.TextContent{Text: s} }
+	turnSession, err := liveSessions.Create(t.Context(), sessionTitle)
+	require.NoError(t, err)
+	turnSessionID := turnSession.ID
+	createWithSession := func(role message.MessageRole, parts ...message.ContentPart) {
+		_, createErr := messages.Create(t.Context(), turnSessionID, message.CreateMessageParams{Role: role, Parts: parts})
+		require.NoError(t, createErr)
+	}
+	createWithSession(message.User, text("turn one"))
+	createWithSession(message.Assistant, text("answer one"))
+	createWithSession(message.User, message.SubAgentReport{Label: "sub", Output: "done"})
+	createWithSession(message.User, text("turn two"))
+	createWithSession(message.Assistant, text("answer two"))
+	createWithSession(message.User, text("turn three"))
+	createWithSession(message.Assistant, text("answer three"))
+
+	turns, err := b.OverviewSessionTurns(context.Background(), liveDir, turnSessionID)
+	require.NoError(t, err)
+	require.Equal(t, sessionTitle, turns.Title)
+	require.Equal(t, 3, turns.TurnCount)
+	require.Len(t, turns.Turns, 3)
+	require.Equal(t, "turn one", turns.Turns[0].Prompt)
+	require.Equal(t, 3, turns.Turns[0].MessageCount, "report-only user message belongs to turn one")
+	require.Equal(t, "turn two", turns.Turns[1].Prompt)
+	require.Equal(t, 2, turns.Turns[1].MessageCount)
+	require.Equal(t, "turn three", turns.Turns[2].Prompt)
+
+	_, err = b.DeleteOverviewTurns(context.Background(), liveDir, turnSessionID, 0)
+	require.Error(t, err)
+	_, err = b.DeleteOverviewTurns(context.Background(), liveDir, turnSessionID, 3)
+	require.Error(t, err)
+
+	resp, err := b.DeleteOverviewTurns(context.Background(), liveDir, turnSessionID, 2)
+	require.NoError(t, err)
+	require.Equal(t, 5, resp.DeletedMessages)
+	require.Equal(t, 1, resp.RemainingTurns)
+
+	remaining, err := b.OverviewSessionTurns(context.Background(), liveDir, turnSessionID)
+	require.NoError(t, err)
+	require.Equal(t, 1, remaining.TurnCount)
+	require.Equal(t, "turn three", remaining.Turns[0].Prompt)
+
+	// Offline workspace: create a two-turn session in its database and delete
+	// the earliest turn without any live workspace.
+	offlineDir := filepath.Join(t.TempDir(), "offline-turns")
+	offlineDataDir := filepath.Join(offlineDir, ".crush")
+	require.NoError(t, os.MkdirAll(offlineDir, 0o755))
+	offlineConn, err := db.Connect(t.Context(), offlineDataDir)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Release(offlineDataDir) })
+	offlineSessions := session.NewService(db.New(offlineConn), offlineConn)
+	offlineMessages := message.NewService(db.New(offlineConn))
+	offlineSession, err := offlineSessions.Create(t.Context(), "offline turns")
+	require.NoError(t, err)
+	for _, msg := range []struct {
+		role message.MessageRole
+		text string
+	}{
+		{message.User, "first"},
+		{message.Assistant, "first answer"},
+		{message.User, "second"},
+		{message.Assistant, "second answer"},
+	} {
+		_, createErr := offlineMessages.Create(t.Context(), offlineSession.ID, message.CreateMessageParams{
+			Role:  msg.role,
+			Parts: []message.ContentPart{message.TextContent{Text: msg.text}},
+		})
+		require.NoError(t, createErr)
+	}
+	require.NoError(t, projects.Register(offlineDir, offlineDataDir))
+
+	offlineTurns, err := b.OverviewSessionTurns(context.Background(), offlineDir, offlineSession.ID)
+	require.NoError(t, err)
+	require.Equal(t, 2, offlineTurns.TurnCount)
+
+	offlineResp, err := b.DeleteOverviewTurns(context.Background(), offlineDir, offlineSession.ID, 1)
+	require.NoError(t, err)
+	require.Equal(t, 2, offlineResp.DeletedMessages)
+	require.Equal(t, 1, offlineResp.RemainingTurns)
+
+	afterOffline, err := b.OverviewSessionTurns(context.Background(), offlineDir, offlineSession.ID)
+	require.NoError(t, err)
+	require.Equal(t, 1, afterOffline.TurnCount)
+	require.Equal(t, "second", afterOffline.Turns[0].Prompt)
+}

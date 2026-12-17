@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/crush/internal/db"
+	"github.com/charmbracelet/crush/internal/message"
 	"github.com/charmbracelet/crush/internal/projects"
 	"github.com/charmbracelet/crush/internal/proto"
 	"github.com/charmbracelet/crush/internal/session"
@@ -433,4 +435,233 @@ func dirSize(dir string) int64 {
 		return nil
 	})
 	return total
+}
+
+// overviewMessageRow is the lightweight projection of one message used to
+// split a session into conversation turns.
+type overviewMessageRow struct {
+	id        string
+	role      string
+	createdAt int64
+	updatedAt int64
+	parts     string
+}
+
+// overviewTurnPlan holds the parsed turns and the message index positions of
+// each prompt so a delete can remove a contiguous prefix range.
+type overviewTurnPlan struct {
+	turns       []proto.OverviewTurn
+	promptIndex []int
+	rows        []overviewMessageRow
+}
+
+// OverviewSessionTurns lists the conversation turns of one session, earliest
+// first. Report-only user messages and hidden context messages do not start a
+// turn of their own.
+func (b *Backend) OverviewSessionTurns(ctx context.Context, path, sessionID string) (proto.OverviewTurns, error) {
+	dataDir, _, _, err := b.resolveOverviewPath(path)
+	if err != nil {
+		return proto.OverviewTurns{}, err
+	}
+	title, rows, err := readOverviewSessionRows(ctx, dataDir, sessionID)
+	if err != nil {
+		return proto.OverviewTurns{}, err
+	}
+	plan := buildOverviewTurnPlan(rows)
+	return proto.OverviewTurns{
+		SessionID: sessionID,
+		Title:     title,
+		TurnCount: len(plan.turns),
+		Turns:     plan.turns,
+	}, nil
+}
+
+// DeleteOverviewTurns deletes the earliest count conversation turns of a
+// session, keeping at least one turn. It works for both live and offline
+// workspaces, publishing message deletion events when the workspace is live.
+func (b *Backend) DeleteOverviewTurns(ctx context.Context, path, sessionID string, count int) (proto.OverviewDeleteTurnsResponse, error) {
+	if count <= 0 {
+		return proto.OverviewDeleteTurnsResponse{}, fmt.Errorf("count must be at least 1")
+	}
+	dataDir, _, liveID, err := b.resolveOverviewPath(path)
+	if err != nil {
+		return proto.OverviewDeleteTurnsResponse{}, err
+	}
+	_, rows, err := readOverviewSessionRows(ctx, dataDir, sessionID)
+	if err != nil {
+		return proto.OverviewDeleteTurnsResponse{}, err
+	}
+	plan := buildOverviewTurnPlan(rows)
+	if len(plan.turns) == 0 {
+		return proto.OverviewDeleteTurnsResponse{}, fmt.Errorf("session has no conversation turns")
+	}
+	if count >= len(plan.turns) {
+		return proto.OverviewDeleteTurnsResponse{}, fmt.Errorf(
+			"cannot delete all %d turns; keep at least one turn or delete the session instead", len(plan.turns))
+	}
+	start := plan.promptIndex[0]
+	end := plan.promptIndex[count]
+	ids := make([]string, 0, end-start)
+	for _, row := range plan.rows[start:end] {
+		ids = append(ids, row.id)
+	}
+
+	if liveID != "" {
+		ws, err := b.GetWorkspace(liveID)
+		if err != nil {
+			return proto.OverviewDeleteTurnsResponse{}, err
+		}
+		if ws.App == nil || ws.Messages == nil {
+			return proto.OverviewDeleteTurnsResponse{}, fmt.Errorf("workspace has no message store")
+		}
+		if err := ws.Messages.FlushAll(ctx); err != nil {
+			return proto.OverviewDeleteTurnsResponse{}, err
+		}
+		for _, id := range ids {
+			if err := ws.Messages.Delete(ctx, id); err != nil {
+				return proto.OverviewDeleteTurnsResponse{}, fmt.Errorf("delete message %s: %w", id, err)
+			}
+		}
+	} else {
+		conn, err := db.Connect(ctx, dataDir)
+		if err != nil {
+			return proto.OverviewDeleteTurnsResponse{}, fmt.Errorf("failed to open workspace database: %w", err)
+		}
+		svc := message.NewService(db.New(conn))
+		for _, id := range ids {
+			if err := svc.Delete(ctx, id); err != nil {
+				_ = db.Release(dataDir)
+				return proto.OverviewDeleteTurnsResponse{}, fmt.Errorf("delete message %s: %w", id, err)
+			}
+		}
+		_ = db.Release(dataDir)
+	}
+
+	return proto.OverviewDeleteTurnsResponse{
+		DeletedMessages: len(ids),
+		RemainingTurns:  len(plan.turns) - count,
+	}, nil
+}
+
+// readOverviewSessionRows reads a session's title and its messages in display
+// order, loading full parts only for user messages that may start a turn.
+func readOverviewSessionRows(ctx context.Context, dataDir, sessionID string) (string, []overviewMessageRow, error) {
+	conn, err := db.OpenReadOnly(dataDir)
+	if err != nil {
+		return "", nil, fmt.Errorf("failed to open workspace database: %w", err)
+	}
+	defer conn.Close()
+	_, _ = conn.ExecContext(ctx, "PRAGMA busy_timeout = 3000")
+
+	var title string
+	if err := conn.QueryRowContext(ctx, "SELECT COALESCE(title, '') FROM sessions WHERE id = ?", sessionID).Scan(&title); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return "", nil, fmt.Errorf("%w: session %s", ErrWorkspaceNotFound, sessionID)
+		}
+		return "", nil, err
+	}
+
+	rows, err := conn.QueryContext(ctx, `
+		SELECT id, role, COALESCE(created_at, 0), COALESCE(updated_at, 0),
+		       CASE WHEN role = 'user' THEN parts ELSE '' END
+		FROM messages
+		WHERE session_id = ?
+		ORDER BY created_at ASC, rowid ASC`, sessionID)
+	if err != nil {
+		return "", nil, err
+	}
+	defer rows.Close()
+	var out []overviewMessageRow
+	for rows.Next() {
+		var row overviewMessageRow
+		if err := rows.Scan(&row.id, &row.role, &row.createdAt, &row.updatedAt, &row.parts); err != nil {
+			return "", nil, err
+		}
+		out = append(out, row)
+	}
+	return title, out, rows.Err()
+}
+
+// buildOverviewTurnPlan splits the message rows into turns starting at visible
+// user prompts. Report-only user messages, hidden text and finish parts do not
+// count as prompts.
+func buildOverviewTurnPlan(rows []overviewMessageRow) overviewTurnPlan {
+	plan := overviewTurnPlan{rows: rows}
+	var prompts []string
+	for i, row := range rows {
+		if row.role != "user" {
+			continue
+		}
+		prompt, ok := parseOverviewTurnPrompt(row.parts)
+		if !ok {
+			continue
+		}
+		plan.promptIndex = append(plan.promptIndex, i)
+		prompts = append(prompts, prompt)
+	}
+	plan.turns = make([]proto.OverviewTurn, 0, len(plan.promptIndex))
+	for t, idx := range plan.promptIndex {
+		end := len(rows)
+		if t+1 < len(plan.promptIndex) {
+			end = plan.promptIndex[t+1]
+		}
+		updated := rows[idx].updatedAt
+		if end > idx {
+			updated = rows[end-1].updatedAt
+		}
+		plan.turns = append(plan.turns, proto.OverviewTurn{
+			Index:        t + 1,
+			AnchorID:     rows[idx].id,
+			Prompt:       prompts[t],
+			MessageCount: end - idx,
+			CreatedAt:    rows[idx].createdAt,
+			UpdatedAt:    updated,
+		})
+	}
+	return plan
+}
+
+// parseOverviewTurnPrompt reports whether a user message starts a
+// conversation turn and returns its single-line preview.
+const overviewPromptPreviewRunes = 160
+
+func parseOverviewTurnPrompt(raw string) (string, bool) {
+	if strings.TrimSpace(raw) == "" {
+		return "", false
+	}
+	var parts []struct {
+		Type string          `json:"type"`
+		Data json.RawMessage `json:"data"`
+	}
+	if err := json.Unmarshal([]byte(raw), &parts); err != nil {
+		return "", false
+	}
+	var texts []string
+	hasAttachment := false
+	for _, part := range parts {
+		switch part.Type {
+		case "text":
+			var data struct {
+				Text   string `json:"text"`
+				Hidden bool   `json:"hidden"`
+			}
+			if err := json.Unmarshal(part.Data, &data); err == nil && !data.Hidden && strings.TrimSpace(data.Text) != "" {
+				texts = append(texts, data.Text)
+			}
+		case "binary", "image_url":
+			hasAttachment = true
+		}
+	}
+	if len(texts) == 0 {
+		if hasAttachment {
+			return "[attachment]", true
+		}
+		return "", false
+	}
+	preview := strings.Join(strings.Fields(strings.Join(texts, " ")), " ")
+	runes := []rune(preview)
+	if len(runes) > overviewPromptPreviewRunes {
+		preview = string(runes[:overviewPromptPreviewRunes]) + "…"
+	}
+	return preview, true
 }

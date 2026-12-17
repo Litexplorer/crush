@@ -54,3 +54,29 @@ type OverviewSession struct {
 	CreatedAt    int64   `json:"created_at"`
 	UpdatedAt    int64   `json:"updated_at"`
 }
+
+// OverviewTurn describes one conversation turn inside a session: the user
+// prompt that starts it plus every message up to the next prompt.
+type OverviewTurn struct {
+	Index        int    `json:"index"`
+	AnchorID     string `json:"anchor_id"`
+	Prompt       string `json:"prompt"`
+	MessageCount int    `json:"message_count"`
+	CreatedAt    int64  `json:"created_at"`
+	UpdatedAt    int64  `json:"updated_at"`
+}
+
+// OverviewTurns is the response for GET /v1/overview/sessions/{sid}/turns.
+type OverviewTurns struct {
+	SessionID string         `json:"session_id"`
+	Title     string         `json:"title"`
+	TurnCount int            `json:"turn_count"`
+	Turns     []OverviewTurn `json:"turns"`
+}
+
+// OverviewDeleteTurnsResponse reports what deleting the earliest turns left
+// behind.
+type OverviewDeleteTurnsResponse struct {
+	DeletedMessages int `json:"deleted_messages"`
+	RemainingTurns  int `json:"remaining_turns"`
+}

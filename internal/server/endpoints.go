@@ -143,6 +143,29 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 			Fails(400, 404, 500).
 			Handle(c.handleGetOverviewSessions),
 
+		apigen.Get("/v1/overview/sessions/{sid}/turns").
+			Summary("List session conversation turns").
+			Description("Lists the conversation turns of one session, earliest first, "+
+				"with a prompt preview and message count for each.").
+			Tags("overview").
+			PathParam("sid", "Session ID").
+			RequiredQueryParam("path", "Workspace or project path").
+			Responds(proto.OverviewTurns{}).
+			Fails(400, 404, 500).
+			Handle(c.handleGetOverviewSessionTurns),
+
+		apigen.Delete("/v1/overview/sessions/{sid}/turns").
+			Summary("Delete earliest conversation turns").
+			Description("Deletes the earliest count conversation turns of a session, "+
+				"keeping at least one turn. Works for live and offline workspaces.").
+			Tags("overview").
+			PathParam("sid", "Session ID").
+			RequiredQueryParam("path", "Workspace or project path").
+			RequiredQueryParam("count", "Number of earliest turns to delete").
+			Responds(proto.OverviewDeleteTurnsResponse{}).
+			Fails(400, 404, 500).
+			Handle(c.handleDeleteOverviewSessionTurns),
+
 		apigen.Delete("/v1/overview/sessions/{sid}").
 			Summary("Delete session from overview").
 			Description("Deletes a session and its subagent sessions from the workspace identified by path, live or offline.").

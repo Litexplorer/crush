@@ -53,3 +53,40 @@ func (c *controllerV1) handleDeleteOverviewSession(w http.ResponseWriter, r *htt
 	}
 	w.WriteHeader(http.StatusOK)
 }
+
+// handleGetOverviewSessionTurns lists the conversation turns of a session so
+// the overview can show what clearing the earliest turns would remove.
+func (c *controllerV1) handleGetOverviewSessionTurns(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimSpace(r.URL.Query().Get("path"))
+	if path == "" {
+		jsonError(w, http.StatusBadRequest, "path is required")
+		return
+	}
+	turns, err := c.backend.OverviewSessionTurns(r.Context(), path, r.PathValue("sid"))
+	if err != nil {
+		c.handleError(w, r, err)
+		return
+	}
+	jsonEncode(w, turns)
+}
+
+// handleDeleteOverviewSessionTurns deletes the earliest count conversation
+// turns of a session, live or offline.
+func (c *controllerV1) handleDeleteOverviewSessionTurns(w http.ResponseWriter, r *http.Request) {
+	path := strings.TrimSpace(r.URL.Query().Get("path"))
+	if path == "" {
+		jsonError(w, http.StatusBadRequest, "path is required")
+		return
+	}
+	count, err := strconv.Atoi(strings.TrimSpace(r.URL.Query().Get("count")))
+	if err != nil || count <= 0 {
+		jsonError(w, http.StatusBadRequest, "count must be a positive integer")
+		return
+	}
+	resp, err := c.backend.DeleteOverviewTurns(r.Context(), path, r.PathValue("sid"), count)
+	if err != nil {
+		c.handleError(w, r, err)
+		return
+	}
+	jsonEncode(w, resp)
+}
