@@ -82,7 +82,7 @@ crush run --continue "Follow up on your last response"
 
 		prompt := strings.Join(args, " ")
 
-		prompt, err := MaybePrependStdin(prompt)
+		prompt, err := MaybePrependStdin(ctx, prompt)
 		if err != nil {
 			slog.Error("Failed to read from stdin", "error", err)
 			return err
@@ -108,14 +108,18 @@ crush run --continue "Follow up on your last response"
 
 		// Only attach to a server that is already running; a one-shot
 		// run should not leave a detached server behind.
-		if clientServer && serverRunning(ctx) {
+		running, err := useRunningServer(ctx, clientServer)
+		if err != nil {
+			return err
+		}
+		if running {
 			c, ws, cleanup, err := connectToServer(cmd)
 			if err != nil {
 				return err
 			}
 			defer cleanup()
 
-			if warn := workspace.ServerVersionWarning(ws.Version); warn != "" {
+			if warn := workspace.ServerVersionWarning(ws.Version, ws.ProtocolVersion); warn != "" {
 				fmt.Fprintf(os.Stderr, "warn: %s\n", warn)
 			}
 

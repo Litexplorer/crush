@@ -10,10 +10,13 @@ import (
 	"time"
 )
 
+const (
+	envSocket = "CRUSH_PINENTRY_SOCK"
+	envCache  = "CRUSH_PINENTRY_CACHE"
+)
+
 // IntegrationConfig configures the process-wide integrated pinentry.
 type IntegrationConfig struct {
-	// Prompter collects credentials in-process (bound to DefaultPrompts).
-	Prompter Prompter
 	// CacheTimeout enables the optional in-memory credential cache.
 	CacheTimeout time.Duration
 	// GPGPath overrides PATH lookup for the gpg binary, when set.
@@ -26,9 +29,10 @@ type IntegrationConfig struct {
 }
 
 var (
-	integrationMu   sync.RWMutex
-	integrationCfg  *IntegrationConfig
-	integrationRuns *Runner
+	integrationMu    sync.RWMutex
+	integrationCfg   *IntegrationConfig
+	integrationRuns  *Runner
+	integrationCache *passphraseCache
 )
 
 // ConfigureIntegration enables the in-process integrated pinentry for
@@ -36,14 +40,22 @@ var (
 func ConfigureIntegration(cfg IntegrationConfig) {
 	integrationMu.Lock()
 	defer integrationMu.Unlock()
+	integrationCache.clear()
 	integrationCfg = &cfg
-	integrationRuns = &Runner{
-		Prompter: func(ctx context.Context, req PromptRequest) (string, error) {
-			return defaultPrompts.Prompt(ctx, req)
-		},
-		CacheTimeout: cfg.CacheTimeout,
-		GPGPath:      cfg.GPGPath,
+	integrationCache = newPassphraseCache(cfg.CacheTimeout)
+	integrationRuns = &Runner{Prompter: hostPrompt, GPGPath: cfg.GPGPath}
+	if integrationCache != nil {
+		integrationRuns.store = integrationCache
 	}
+}
+
+// promptScope asks the prompt service registered for scope.
+func promptScope(ctx context.Context, scope string, req PromptRequest) (string, error) {
+	prompts, ok := scopes.For(scope)
+	if !ok {
+		return "", ErrNoPrompter
+	}
+	return prompts.Prompt(ctx, req)
 }
 
 // DisableIntegration disables the integrated pinentry and drops any
@@ -51,11 +63,28 @@ func ConfigureIntegration(cfg IntegrationConfig) {
 func DisableIntegration() {
 	integrationMu.Lock()
 	defer integrationMu.Unlock()
-	if integrationRuns != nil {
-		integrationRuns.ClearCache()
-	}
+	integrationCache.clear()
 	integrationCfg = nil
 	integrationRuns = nil
+	integrationCache = nil
+}
+
+// hostCache is the cache shared by the in-process runner and the socket.
+func hostCache() *passphraseCache {
+	integrationMu.RLock()
+	defer integrationMu.RUnlock()
+	return integrationCache
+}
+
+// hostPrompt answers a first attempt from scope's cached credentials,
+// else asks the user through the prompt service registered for scope.
+func hostPrompt(ctx context.Context, scope string, req PromptRequest) (string, error) {
+	if req.RetryCount == 0 {
+		if secret, ok := hostCache().get(scopedCacheKey(scope, req.cacheKey())); ok {
+			return secret, nil
+		}
+	}
+	return promptScope(ctx, scope, req)
 }
 
 // IntegrationEnabled reports whether the integrated pinentry is active.
@@ -83,12 +112,32 @@ func GitWrapperEnv() []string {
 	if integrationCfg == nil || integrationCfg.WrapperPath == "" {
 		return nil
 	}
-	return []string{
+	env := []string{
 		"GIT_CONFIG_COUNT=1",
 		"GIT_CONFIG_KEY_0=gpg.program",
 		"GIT_CONFIG_VALUE_0=" + integrationCfg.WrapperPath,
-		"CRUSH_PINENTRY_SOCK=" + integrationCfg.SocketPath,
+		envSocket + "=" + integrationCfg.SocketPath,
 	}
+	// Advertised only by hosts that cache, so wrappers never send cache
+	// ops to an older host that would mistake them for prompts.
+	if integrationCache != nil {
+		env = append(env, envCache+"=1")
+	}
+	return env
+}
+
+// WrapperRunner returns the git gpg wrapper's runner, which asks the host
+// over its socket, or nil when not spawned by a Crush host.
+func WrapperRunner() *Runner {
+	sock := os.Getenv(envSocket)
+	if sock == "" {
+		return nil
+	}
+	r := &Runner{Prompter: socketPrompter(sock)}
+	if os.Getenv(envCache) != "" {
+		r.store = socketStore(sock)
+	}
+	return r
 }
 
 // WriteGPGWrapper creates a POSIX sh wrapper that invokes the Crush

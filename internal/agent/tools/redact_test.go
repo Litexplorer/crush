@@ -27,7 +27,7 @@ func fileToolCases(t *testing.T, original string, input func(name, path, seen st
 	t.Helper()
 	tools := map[string]func(dir string) fantasy.AgentTool{
 		WriteToolName: func(dir string) fantasy.AgentTool {
-			return NewWriteTool(nil, &testutil.MockPermissionService{}, &mockHistoryService{}, mockFileTrackerService{}, dir)
+			return NewWriteTool(nil, &testutil.MockPermissionService{}, &mockHistoryService{}, mockFileTrackerService{}, dir, nil)
 		},
 		EditToolName: func(dir string) fantasy.AgentTool {
 			return NewEditTool(nil, &testutil.MockPermissionService{}, &mockHistoryService{}, mockFileTrackerService{}, dir)

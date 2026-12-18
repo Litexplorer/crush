@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/charmbracelet/crush/internal/backend"
 	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/stretchr/testify/require"
 )
@@ -21,7 +20,7 @@ func newEnvAgent(t *testing.T, dataDir string) *Agent {
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
-	return NewAgent(backend.New(context.Background(), nil, nil), dataDir)
+	return NewAgent(newTestBackend(), dataDir)
 }
 
 // newSessionOn creates an ACP session for cwd and returns its ID.
@@ -142,7 +141,7 @@ func TestListSessionsPersistedAfterClose(t *testing.T) {
 
 	// A fresh connection over the same data directory still lists the
 	// closed session: session/list must survive process restarts.
-	b := NewAgent(backend.New(context.Background(), nil, nil), dd)
+	b := NewAgent(newTestBackend(), dd)
 	resp, err := b.ListSessions(ctx, acpsdk.ListSessionsRequest{})
 	require.NoError(t, err)
 	require.Len(t, resp.Sessions, 1)
@@ -154,7 +153,7 @@ func TestListSessionsPersistedAfterClose(t *testing.T) {
 
 func TestLoadSessionUnknown(t *testing.T) {
 	ctx := context.Background()
-	a := NewAgent(backend.New(context.Background(), nil, nil), t.TempDir())
+	a := NewAgent(newTestBackend(), t.TempDir())
 	_, err := a.LoadSession(ctx, acpsdk.LoadSessionRequest{
 		Cwd:        t.TempDir(),
 		SessionId:  acpsdk.SessionId("sess_nonexistent"),
@@ -174,7 +173,7 @@ func TestLoadSessionCwdMismatch(t *testing.T) {
 	dd := agentDataDir(t, a, sid)
 	closeSessionOn(t, a, sid)
 
-	b := NewAgent(backend.New(context.Background(), nil, nil), dd)
+	b := NewAgent(newTestBackend(), dd)
 
 	// A session belongs to its cwd; loading it from another directory
 	// must fail with a not-found error.
@@ -242,7 +241,7 @@ func TestLoadSessionRestoresHistory(t *testing.T) {
 	// same data directory.
 	closeSessionOn(t, a, sessionID)
 
-	b := NewAgent(backend.New(context.Background(), nil, nil), dd)
+	b := NewAgent(newTestBackend(), dd)
 	_, err = b.LoadSession(ctx, acpsdk.LoadSessionRequest{
 		Cwd:        cwd,
 		SessionId:  sessionID,
@@ -274,7 +273,7 @@ func TestLoadSessionRestoresHistory(t *testing.T) {
 
 func TestResumeSessionUnknown(t *testing.T) {
 	ctx := context.Background()
-	a := NewAgent(backend.New(context.Background(), nil, nil), t.TempDir())
+	a := NewAgent(newTestBackend(), t.TempDir())
 	_, err := a.ResumeSession(ctx, acpsdk.ResumeSessionRequest{
 		Cwd:        t.TempDir(),
 		SessionId:  acpsdk.SessionId("sess_nonexistent"),
@@ -301,7 +300,7 @@ func TestResumeSessionThenPromptStreams(t *testing.T) {
 
 	// A fresh connection resumes the session and immediately streams a
 	// new prompt through the standard US-004 path.
-	b := NewAgent(backend.New(context.Background(), nil, nil), dd)
+	b := NewAgent(newTestBackend(), dd)
 	_, err := b.ResumeSession(ctx, acpsdk.ResumeSessionRequest{
 		Cwd:        cwd,
 		SessionId:  sid,

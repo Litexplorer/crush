@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/charmbracelet/crush/internal/agent"
-	mcptools "github.com/charmbracelet/crush/internal/agent/tools/mcp"
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/history"
 	"github.com/charmbracelet/crush/internal/message"
@@ -162,29 +161,13 @@ func (b *Backend) ListSessionHistory(ctx context.Context, workspaceID, sessionID
 	return ws.History.ListBySession(ctx, sessionID)
 }
 
-// SaveSession updates a session in the given workspace.
-func (b *Backend) SaveSession(ctx context.Context, workspaceID string, sess session.Session) (session.Session, error) {
-	ws, err := b.GetWorkspace(workspaceID)
-	if err != nil {
-		return session.Session{}, err
-	}
-
-	return ws.Sessions.Save(ctx, sess)
-}
-
-// RenameSession updates only a session's title. Unlike SaveSession it leaves
-// usage counters, todos and updated_at alone, so renaming never reorders the
-// session list nor disturbs a running agent's bookkeeping.
+// RenameSession sets only the title of a session in the given workspace.
 func (b *Backend) RenameSession(ctx context.Context, workspaceID, sessionID, title string) (session.Session, error) {
 	ws, err := b.GetWorkspace(workspaceID)
 	if err != nil {
 		return session.Session{}, err
 	}
-
-	if err := ws.Sessions.Rename(ctx, sessionID, title); err != nil {
-		return session.Session{}, err
-	}
-	return ws.Sessions.Get(ctx, sessionID)
+	return ws.Sessions.Rename(ctx, sessionID, title)
 }
 
 // MCPServersDisabled returns the MCP servers disabled for the given
@@ -220,7 +203,7 @@ func (b *Backend) SetMCPServerDisabled(ctx context.Context, workspaceID, name st
 	if err := ws.Sessions.SetMCPServerDisabled(ctx, name, disabled); err != nil {
 		return err
 	}
-	return mcptools.SetLocalDisabled(ctx, ws.Cfg, name, disabled)
+	return ws.MCPManager.SetLocalDisabled(ctx, name, disabled)
 }
 
 // SetMCPServerConfigDisabled toggles an MCP server's disabled flag in the
@@ -235,7 +218,7 @@ func (b *Backend) SetMCPServerConfigDisabled(ctx context.Context, workspaceID, n
 	if err != nil {
 		return err
 	}
-	if err := mcptools.SetConfigDisabled(ctx, ws.Cfg, config.ScopeGlobal, name, disabled, override); err != nil {
+	if err := ws.MCPManager.SetConfigDisabled(ctx, config.ScopeGlobal, name, disabled, override); err != nil {
 		return err
 	}
 	announceConfigChanged(ws)
@@ -261,7 +244,10 @@ func (b *Backend) SetSkillDisabled(ctx context.Context, workspaceID, name string
 		return err
 	}
 
-	return ws.Sessions.SetSkillDisabled(ctx, name, disabled, ws.Cfg.SkillConfigDisabled(name))
+	if err := ws.Sessions.SetSkillDisabled(ctx, name, disabled, ws.Cfg.SkillConfigDisabled(name)); err != nil {
+		return err
+	}
+	return ws.RefreshSkills(ctx)
 }
 
 // SkillsEnabled returns the skills with a repository-scoped enabled
@@ -287,7 +273,7 @@ func (b *Backend) SetSkillConfigDisabled(ctx context.Context, workspaceID, name 
 		return err
 	}
 	announceConfigChanged(ws)
-	return nil
+	return ws.RefreshSkills(ctx)
 }
 
 // StartMCPServer starts the named MCP server for the given workspace even
@@ -298,7 +284,7 @@ func (b *Backend) StartMCPServer(ctx context.Context, workspaceID, name string) 
 		return err
 	}
 
-	return mcptools.InitializeSingleForced(ctx, name, ws.Cfg)
+	return ws.MCPManager.InitializeSingleForced(ctx, name)
 }
 
 // DeleteSession deletes a session from the given workspace.

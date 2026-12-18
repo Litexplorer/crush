@@ -51,6 +51,11 @@ type SessionTitleRequest struct {
 	Title string `json:"title"`
 }
 
+// SessionRename is the body of PUT /workspaces/{id}/sessions/{sid}.
+type SessionRename struct {
+	Title string `json:"title"`
+}
+
 // Todo represents a single todo entry on a session in the proto layer.
 type Todo struct {
 	Content    string `json:"content"`

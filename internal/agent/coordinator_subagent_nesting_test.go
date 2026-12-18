@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/charmbracelet/crush/internal/agent/tools/mcp"
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/stretchr/testify/require"
 )
@@ -49,6 +50,7 @@ func TestSubAgentToolListExcludesAgentTool(t *testing.T) {
 		permissions: env.permissions,
 		history:     env.history,
 		filetracker: *env.filetracker,
+		mcp:         mcp.NewManager(cfg),
 	}
 
 	// 前置条件：主 agent 的 allowlist 里确实带着委托类工具，否则这条断言无从谈起。

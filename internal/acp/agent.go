@@ -18,7 +18,6 @@ import (
 	"time"
 
 	"github.com/charmbracelet/crush/internal/agent"
-	mcptools "github.com/charmbracelet/crush/internal/agent/tools/mcp"
 	"github.com/charmbracelet/crush/internal/backend"
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/message"
@@ -1444,7 +1443,7 @@ func (a *Agent) registerMcpServers(ctx context.Context, ws *backend.Workspace, s
 	if len(names) == 0 {
 		return
 	}
-	mcptools.Reinitialize(ctx, ws.Cfg)
+	ws.MCPManager.Reinitialize(ctx)
 
 	// Tool registration happens asynchronously after the server connects;
 	// wait for it so the tool list refresh below is complete.
@@ -1452,7 +1451,7 @@ func (a *Agent) registerMcpServers(ctx context.Context, ws *backend.Workspace, s
 	for pending := len(names); pending > 0 && time.Now().Before(deadline); {
 		pending = 0
 		registered := make(map[string]bool, len(names))
-		for n := range mcptools.Tools() {
+		for n := range ws.MCPManager.Tools() {
 			registered[n] = true
 		}
 		for _, name := range names {
@@ -1484,7 +1483,7 @@ func (a *Agent) unregisterMcpServers(ctx context.Context, ws *backend.Workspace)
 	for _, name := range names {
 		ws.Cfg.RemoveMCPConfigInMemory(name)
 	}
-	mcptools.Reinitialize(ctx, ws.Cfg)
+	ws.MCPManager.Reinitialize(ctx)
 	_ = ws.UpdateAgentModel(ctx)
 }
 

@@ -57,7 +57,7 @@ ND-JSON JSON-RPC, so it can be driven by ACP clients such as Zed.`,
 
 		// The ACP connection drives the process lifetime, so the
 		// backend is created without an idle-shutdown callback.
-		agent := acp.NewAgent(backend.New(context.Background(), cfg, nil), cfg.Config().Options.DataDirectory)
+		agent := acp.NewAgent(backend.New(context.Background(), cfg, "", nil), cfg.Config().Options.DataDirectory)
 		conn := acpsdk.NewAgentSideConnection(agent, os.Stdout, os.Stdin)
 		agent.Attach(conn)
 		conn.SetLogger(slog.Default())

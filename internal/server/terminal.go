@@ -27,10 +27,8 @@ func (c *controllerV1) handlePostWorkspaceTerminalResult(w http.ResponseWriter, 
 		return
 	}
 
-	var req proto.TerminalResult
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		c.server.logError(r, "Failed to decode request", "error", err)
-		jsonError(w, http.StatusBadRequest, "failed to decode request")
+	req, ok := decodeJSON[proto.TerminalResult](c, w, r)
+	if !ok {
 		return
 	}
 
@@ -59,10 +57,8 @@ func (c *controllerV1) handlePostWorkspaceAgentSessionShellRecord(w http.Respons
 	id := r.PathValue("id")
 	sid := r.PathValue("sid")
 
-	var req proto.ShellCommandRecord
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		c.server.logError(r, "Failed to decode request", "error", err)
-		jsonError(w, http.StatusBadRequest, "failed to decode request")
+	req, ok := decodeJSON[proto.ShellCommandRecord](c, w, r)
+	if !ok {
 		return
 	}
 

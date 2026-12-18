@@ -29,7 +29,7 @@ func buildMessageWorkspace(t *testing.T) (*controllerV1, *backend.Workspace) {
 	sessions := session.NewService(q, conn)
 	messages := message.NewService(q)
 
-	b := backend.New(context.Background(), nil, nil)
+	b := backend.New(context.Background(), nil, "", nil)
 	a := app.NewForTest(t.Context())
 	t.Cleanup(a.ShutdownForTest)
 	a.Sessions = sessions

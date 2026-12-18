@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/crush/internal/agent/prompt"
+	"github.com/charmbracelet/crush/internal/agent/tools/mcp"
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/stretchr/testify/require"
 )
@@ -243,10 +244,10 @@ func TestSessionAgentKeepsPromptsAfterFileIsGone(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, os.Remove(path))
 
-	a := NewSessionAgent(SessionAgentOptions{Prompts: texts}).(*sessionAgent)
+	a := NewSessionAgent(SessionAgentOptions{MCP: mcp.NewManager(nil), Prompts: texts}).(*sessionAgent)
 	require.Equal(t, "sum it up", promptOrBuiltin(a.prompts, "summary"))
 	require.Equal(t, string(titlePromptTmpl), promptOrBuiltin(a.prompts, "title"))
 
-	bare := NewSessionAgent(SessionAgentOptions{}).(*sessionAgent)
+	bare := NewSessionAgent(SessionAgentOptions{MCP: mcp.NewManager(nil)}).(*sessionAgent)
 	require.Equal(t, string(summaryPromptTmpl), promptOrBuiltin(bare.prompts, "summary"))
 }

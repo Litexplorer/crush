@@ -23,9 +23,9 @@ type renameStubSessions struct {
 	sess session.Session
 }
 
-func (s *renameStubSessions) Rename(_ context.Context, _ string, title string) error {
+func (s *renameStubSessions) Rename(_ context.Context, _ string, title string) (session.Session, error) {
 	s.sess.Title = title
-	return nil
+	return s.sess, nil
 }
 
 func (s *renameStubSessions) Get(_ context.Context, _ string) (session.Session, error) {
@@ -36,7 +36,7 @@ func (s *renameStubSessions) Get(_ context.Context, _ string) (session.Session, 
 func buildRenameController(t *testing.T, sess session.Session) (*controllerV1, string) {
 	t.Helper()
 
-	b := backend.New(context.Background(), nil, nil)
+	b := backend.New(context.Background(), nil, "", nil)
 	wsID := uuid.New().String()
 	a := &app.App{}
 	a.Sessions = &renameStubSessions{sess: sess}

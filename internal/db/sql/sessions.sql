@@ -81,11 +81,12 @@ SET
 WHERE id = ?;
 
 
--- name: RenameSession :exec
+-- name: RenameSession :one
 UPDATE sessions
 SET
     title = ?
-WHERE id = ?;
+WHERE id = ?
+RETURNING *;
 
 -- name: DeleteSession :exec
 DELETE FROM sessions

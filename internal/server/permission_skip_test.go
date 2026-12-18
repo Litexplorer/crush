@@ -22,7 +22,7 @@ import (
 func buildSkipController(t *testing.T) (*controllerV1, string) {
 	t.Helper()
 
-	b := backend.New(context.Background(), nil, nil)
+	b := backend.New(context.Background(), nil, "", nil)
 	wsID := uuid.New().String()
 	a := &app.App{
 		Permissions: permission.NewPermissionService(t.TempDir(), nil, nil),

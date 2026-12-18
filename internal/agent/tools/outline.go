@@ -27,7 +27,7 @@ func getOutline(ctx context.Context, lspManager *lsp.Manager, filePath string) s
 	if lspManager == nil {
 		return ""
 	}
-	openInLSPs(ctx, lspManager, filePath)
+	lspManager.Start(ctx, filePath)
 
 	if lspManager.Clients().Len() > 0 {
 		var output strings.Builder

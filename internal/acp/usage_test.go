@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"charm.land/catwalk/v3/pkg/catwalk"
-	"github.com/charmbracelet/crush/internal/backend"
 	"github.com/charmbracelet/crush/internal/config"
 	acpsdk "github.com/coder/acp-go-sdk"
 	"github.com/stretchr/testify/require"
@@ -180,7 +179,7 @@ func TestResumeSessionSendsUsageUpdate(t *testing.T) {
 
 	// A fresh connection resumes the session and the client receives
 	// the current usage right away, before any prompt runs.
-	b := NewAgent(backend.New(context.Background(), nil, nil), dd)
+	b := NewAgent(newTestBackend(), dd)
 	t.Cleanup(b.CloseAll)
 	cap := &captureClient{}
 	cleanup := connectPeers(b, cap)

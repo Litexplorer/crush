@@ -164,5 +164,5 @@ func TestViewToolRejectsOversizedUndecodableImages(t *testing.T) {
 	})
 
 	require.True(t, resp.IsError)
-	require.Contains(t, resp.Content, "could not be decoded")
+	require.Contains(t, resp.Content, "corrupt or not a valid image")
 }

@@ -1,6 +1,8 @@
 package server
 
 import (
+	"strings"
+
 	"github.com/charmbracelet/crush/internal/apigen"
 	"github.com/charmbracelet/crush/internal/proto"
 )
@@ -274,7 +276,7 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 
 		apigen.Get("/v1/workspaces/{id}/config").
 			Summary("Get workspace config").
-			Description("Returns the resolved workspace configuration (config.Config).").
+			Description("Returns the resolved workspace configuration (config.Config) with API keys, tokens, headers, and environment values replaced by \"[redacted]\".").
 			Tags("workspaces").
 			PathParam("id", "Workspace ID").
 			Fails(404, 500).
@@ -287,6 +289,25 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 			PathParam("id", "Workspace ID").
 			Fails(404, 500).
 			Handle(c.handleGetWorkspaceProviders),
+
+		apigen.Get("/v1/workspaces/{id}/providers/{provider}/usage").
+			Summary("Get provider usage").
+			Description("Reads the quota the provider's plan reports, using the server's credential. Fails with 404 when the provider is unknown, disabled, or declares no usage endpoint, and 502 when the read fails.").
+			Tags("workspaces").
+			PathParam("id", "Workspace ID").
+			PathParam("provider", "Provider ID").
+			Responds(proto.ProviderUsageResponse{}).
+			Fails(400, 404, 502).
+			Handle(c.handleGetWorkspaceProviderUsage),
+
+		apigen.Get("/v1/workspaces/{id}/hyper/credits").
+			Summary("Get Hyper credits").
+			Description("Reads the remaining hypercredit balance, using the server's credential. available is false when Hyper has no credential.").
+			Tags("workspaces").
+			PathParam("id", "Workspace ID").
+			Responds(proto.HyperCreditsResponse{}).
+			Fails(404, 502).
+			Handle(c.handleGetWorkspaceHyperCredits),
 
 		apigen.Get("/v1/workspaces/{id}/events").
 			Summary("Stream workspace events (SSE)").
@@ -304,7 +325,7 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 			Tags("workspaces").
 			PathParam("id", "Workspace ID").
 			RequiredQueryParam("client_id", "Client ID (UUID)").
-			QueryParam("terminal_host", "1 when the client runs a TUI that can open the agent's interactive terminals").
+			QueryParam("terminal_host", "1 when the client runs a TUI that can open the agent's interactive terminals and answer its password prompts").
 			SSE().
 			Fails(400, 404, 500).
 			Handle(c.handleGetWorkspaceEvents),
@@ -336,11 +357,11 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 			Handle(c.handleGetWorkspaceSession),
 
 		apigen.Put("/v1/workspaces/{id}/sessions/{sid}").
-			Summary("Update session").
+			Summary("Rename session").
 			Tags("sessions").
 			PathParam("id", "Workspace ID").
 			PathParam("sid", "Session ID").
-			Accepts(proto.Session{}).
+			Accepts(proto.SessionRename{}).
 			Responds(proto.Session{}).
 			Fails(400, 404, 500).
 			Handle(c.handlePutWorkspaceSession),
@@ -796,18 +817,20 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 
 		apigen.Post("/v1/workspaces/{id}/config/set").
 			Summary("Set a config field").
+			Description("Only the TUI preferences "+strings.Join(settableConfigKeys, ", ")+" can be set; any other key answers 403.").
 			Tags("config").
 			PathParam("id", "Workspace ID").
 			Accepts(proto.ConfigSetRequest{}).
-			Fails(400, 404, 500).
+			Fails(400, 403, 404, 500).
 			Handle(c.handlePostWorkspaceConfigSet),
 
 		apigen.Post("/v1/workspaces/{id}/config/remove").
 			Summary("Remove a config field").
+			Description("Only the keys config/set accepts and providers.<id>."+strings.Join(removableProviderFields, ", providers.<id>.")+" can be removed; any other key answers 403.").
 			Tags("config").
 			PathParam("id", "Workspace ID").
 			Accepts(proto.ConfigRemoveRequest{}).
-			Fails(400, 404, 500).
+			Fails(400, 403, 404, 500).
 			Handle(c.handlePostWorkspaceConfigRemove),
 
 		apigen.Post("/v1/workspaces/{id}/config/model").
@@ -903,7 +926,7 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 			Tags("mcp").
 			PathParam("id", "Workspace ID").
 			Accepts(proto.MCPNameRequest{}).
-			Fails(400, 404, 500).
+			Fails(400, 404, 409, 500).
 			Handle(c.handlePostWorkspaceMCPRefreshTools),
 
 		apigen.Post("/v1/workspaces/{id}/mcp/read-resource").
@@ -976,7 +999,7 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 			Tags("mcp").
 			PathParam("id", "Workspace ID").
 			Accepts(proto.MCPNameRequest{}).
-			Fails(400, 404, 500).
+			Fails(400, 404, 409, 500).
 			Handle(c.handlePostWorkspaceMCPRefreshPrompts),
 
 		apigen.Post("/v1/workspaces/{id}/mcp/refresh-resources").
@@ -984,7 +1007,7 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 			Tags("mcp").
 			PathParam("id", "Workspace ID").
 			Accepts(proto.MCPNameRequest{}).
-			Fails(400, 404, 500).
+			Fails(400, 404, 409, 500).
 			Handle(c.handlePostWorkspaceMCPRefreshResources),
 
 		apigen.Post("/v1/workspaces/{id}/mcp/docker/enable").

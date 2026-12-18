@@ -12,10 +12,17 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// newTestAgent returns an Agent backed by an isolated backend with no
-// idle-shutdown callback.
+// newTestBackend returns an isolated backend whose workspace teardown is
+// immediate, so TempDir cleanup never races the detach grace after a test
+// session closes.
+func newTestBackend() *backend.Backend {
+	b := backend.New(context.Background(), nil, "", nil)
+	b.SetDetachGrace(0)
+	return b
+}
+
 func newTestAgent() *Agent {
-	return NewAgent(backend.New(context.Background(), nil, nil), "")
+	return NewAgent(newTestBackend(), "")
 }
 
 // TestP3MethodsHandleInvalidInputs covers the P3 methods (US-010..012)

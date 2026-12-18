@@ -496,6 +496,14 @@
           "type": "integer",
           "description": "Timeout in seconds for the hook command",
           "default": 30
+        },
+        "on_error": {
+          "type": "string",
+          "enum": [
+            "allow",
+            "deny"
+          ],
+          "description": "What a PreToolUse hook failure (timeout / non-blocking error / command that cannot run) does. allow (default) treats it as no opinion; deny blocks the tool call"
         }
       },
       "additionalProperties": false,
@@ -1016,7 +1024,7 @@
             "bell",
             "disabled"
           ],
-          "description": "Notification style to use. Options: auto (default), native, osc, bell, disabled. Auto selects based on environment: native for local sessions, osc for SSH (with automatic OSC 99/777 detection).",
+          "description": "Notification style to use. Options: auto (default), native, osc, bell, disabled. Auto selects based on environment: native for local sessions, osc for SSH (with automatic OSC 99/777/9 detection).",
           "default": "auto"
         },
         "disabled_skills": {
@@ -1506,6 +1514,11 @@
           ],
           "description": "Completion timestamp format. Off hides the timestamp.",
           "default": "24h"
+        },
+        "images": {
+          "type": "boolean",
+          "description": "Show pictures the agent views in the TUI. Terminals without graphics support get colored half blocks",
+          "default": true
         }
       },
       "additionalProperties": false,
