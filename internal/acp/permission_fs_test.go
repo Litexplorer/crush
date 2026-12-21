@@ -167,7 +167,7 @@ func TestViewToolPrefersClientRead(t *testing.T) {
 	a, sess, _, cap, cwd := permissionEnv(t)
 	a.setClientCapabilities(acpsdk.ClientCapabilities{Fs: acpsdk.FileSystemCapabilities{ReadTextFile: true}})
 	fc := &fileClient{a: a}
-	tool := tools.NewViewTool(sess.workspace.LSPManager, sess.workspace.Permissions, sess.workspace.App.FileTracker, nil, cwd, fc)
+	tool := tools.NewViewTool(sess.workspace.LSPManager, sess.workspace.Permissions, sess.workspace.App.FileTracker, nil, cwd, 0, fc)
 
 	// Client provides the content (e.g. an unsaved buffer): used as-is.
 	cap.readReply = func(acpsdk.ReadTextFileRequest) (acpsdk.ReadTextFileResponse, error) {
