@@ -46,9 +46,10 @@ func acceptsGzip(r *http.Request) bool {
 	return false
 }
 
-// isEventStreamPath keeps the SSE endpoint out of the compressor.
+// isEventStreamPath keeps streaming endpoints out of the compressor so each
+// SSE event reaches the browser as soon as it is written.
 func isEventStreamPath(path string) bool {
-	return strings.HasSuffix(path, "/events")
+	return strings.HasSuffix(path, "/events") || strings.HasSuffix(path, "/model-speedtest")
 }
 
 // gzipResponseWriter starts compressing on the first write so handlers that

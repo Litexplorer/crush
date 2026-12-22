@@ -300,6 +300,16 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 			Fails(400, 404, 502).
 			Handle(c.handleGetWorkspaceProviderUsage),
 
+		apigen.Post("/v1/workspaces/{id}/model-speedtest").
+			Summary("Stream a model speed test (SSE)").
+			Description("Runs a real, non-persistent streaming completion with the selected provider and model, using a fixed long-form prompt. Streams SSE data events with type delta, done, or error so the client can compute first-token latency, token speed, and stability in real time. Does not create a session or write message history.").
+			Tags("workspaces").
+			PathParam("id", "Workspace ID").
+			Accepts(proto.ModelSpeedTestRequest{}).
+			SSE().
+			Fails(400, 404, 500).
+			Handle(c.handlePostWorkspaceModelSpeedTest),
+
 		apigen.Get("/v1/workspaces/{id}/hyper/credits").
 			Summary("Get Hyper credits").
 			Description("Reads the remaining hypercredit balance, using the server's credential. available is false when Hyper has no credential.").
