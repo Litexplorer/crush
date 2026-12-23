@@ -56,8 +56,8 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 			Tags("agent").
 			PathParam("id", "Workspace ID").
 			PathParam("sid", "Session ID").
-			Description("Restores the messages the session's latest checkpoint replaced and discards the checkpoint. A session with nothing to undo reports an error.").
-			Fails(400, 404, 500).
+			Description("Restores the messages the session's latest checkpoint replaced and discards the checkpoint. Fails with 400 when the session has nothing to undo, and 409 while it is busy.").
+			Fails(400, 404, 409, 500).
 			Handle(c.handleDeleteWorkspaceAgentSessionSummarize),
 		apigen.Delete("/v1/workspaces/{id}/agent/sessions/{sid}/messages/{mid}").
 			Summary("Delete a turn").
@@ -195,9 +195,12 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 
 		apigen.Delete("/v1/workspaces/{id}").
 			Summary("Delete workspace").
+			Description("Releases the client's claim on the workspace. Succeeds when "+
+				"the workspace is already gone or the client holds no claim.").
 			Tags("workspaces").
 			PathParam("id", "Workspace ID").
-			Fails(404).
+			RequiredQueryParam("client_id", "Client ID (UUID)").
+			Fails(400).
 			Handle(c.handleDeleteWorkspaces),
 
 		apigen.Post("/v1/workspaces/{id}/current-session").
@@ -208,7 +211,7 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 			PathParam("id", "Workspace ID").
 			RequiredQueryParam("client_id", "Client ID (UUID)").
 			Accepts(proto.CurrentSession{}).
-			Fails(400, 404).
+			Fails(400, 404, 409).
 			Handle(c.handlePostWorkspaceCurrentSession),
 
 		apigen.Get("/v1/workspaces/{id}/files").
@@ -220,8 +223,10 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 			PathParam("id", "Workspace ID").
 			QueryParam("path", "Relative directory (default root)").
 			QueryParam("depth", "Levels to walk; 1 = single level (default), max 8").
+			QueryParam("query", "Text to search the paths for (TUI client mode)").
+			QueryParam("limit", "Most paths to return (TUI client mode)").
 			Responds([]proto.FileEntry{}).
-			Fails(404, 500).
+			Fails(400, 404, 500).
 			Handle(c.handleGetWorkspaceFiles),
 		apigen.Get("/v1/workspaces/{id}/theme").
 			Summary("Get host theme").
@@ -323,15 +328,19 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 			Summary("Stream workspace events (SSE)").
 			Description("Streams workspace events as Server-Sent Events. The client must "+
 				"identify itself with the client_id query parameter; the stream attaches "+
-				"the client to the workspace until it disconnects. Permission and "+
+				"the client to the workspace until it disconnects. The stream sends a "+
+				"`: ping` comment line every 15 seconds, so a client can tell a quiet "+
+				"stream from a dead connection. Permission and "+
 				"question prompts are scoped to the session the client currently "+
 				"views (see POST current-session): they are only delivered to clients "+
 				"viewing the session that raised them, and clients viewing no session "+
-				"receive none. Terminal calls go to one client that hosts terminals "+
+				"receive none. A client that never said which session it views receives "+
+				"all of them. Prompts that still wait for an answer are sent again when a "+
+				"client connects, to the same clients, so skip a repeated id. "+
+				"Terminal calls go to one client that hosts terminals "+
 				"(terminal_host=1), and all other events are workspace-wide. A client that "+
 				"falls so far behind that events are dropped for it has its stream "+
-				"closed; it should reconnect, re-report its current session, which "+
-				"re-delivers pending prompts, and re-read the state it shows. "+
+				"closed; it should reconnect and re-read the state it shows. "+
 				"Every workspace event carries an SSE id of the form <epoch>-<seq>: seq "+
 				"increases by one per workspace event (a client may see gaps, for "+
 				"prompts scoped to other sessions), and epoch changes whenever the "+
@@ -343,11 +352,12 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 				"an unknown id, or one that has fallen out of the buffer), the first "+
 				"event is instead a resync event ({\"type\":\"resync\",\"payload\":"+
 				"{\"reason\",\"last_event_id\"}}), carrying the id of the latest event; "+
-				"the client must re-read the state it shows. The host theme and client "+
-				"session snapshots sent on attach carry no id.").
+				"the client must re-read the state it shows. The host theme, client "+
+				"sessions and waiting prompts sent on attach carry no id.").
 			Tags("workspaces").
 			PathParam("id", "Workspace ID").
 			RequiredQueryParam("client_id", "Client ID (UUID)").
+			QueryParam("session_id", "The session the client views, as if sent to POST current-session on connecting; empty for none").
 			QueryParam("terminal_host", "1 when the client runs a TUI that can open the agent's interactive terminals and answer its password prompts").
 			QueryParam("last_event_id", "Resume after this event id; an alternative to the Last-Event-ID header").
 			SSE().
@@ -405,6 +415,8 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 
 		apigen.Delete("/v1/workspaces/{id}/sessions/{sid}").
 			Summary("Delete session").
+			Description("Stops what the agent is doing in the session, its background subagents "+
+				"included, and then deletes it with its messages and subagent sessions.").
 			Tags("sessions").
 			PathParam("id", "Workspace ID").
 			PathParam("sid", "Session ID").
@@ -468,7 +480,7 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 			PathParam("id", "Workspace ID").
 			QueryParam("session_id", "Session ID").
 			RequiredQueryParam("path", "File path").
-			Fails(404, 500).
+			Fails(400, 404, 500).
 			Handle(c.handleGetWorkspaceFileTrackerLastRead),
 
 		apigen.Get("/v1/workspaces/{id}/lsps").
@@ -703,6 +715,16 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 			Fails(400, 404, 500).
 			Handle(c.handlePostWorkspaceSessionModel),
 
+		apigen.Post("/v1/workspaces/{id}/agent/sessions/{sid}/small-model").
+			Summary("Set session small model").
+			Description("Pins the model a session uses for titles and web pages, without changing the default for other sessions.").
+			Tags("agent").
+			PathParam("id", "Workspace ID").
+			PathParam("sid", "Session ID").
+			Accepts(proto.AgentSetSessionModelRequest{}).
+			Fails(400, 404, 500).
+			Handle(c.handlePostWorkspaceSessionSmallModel),
+
 		apigen.Get("/v1/workspaces/{id}/agent/sessions/{sid}").
 			Summary("Get agent session").
 			Tags("agent").
@@ -717,7 +739,8 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 			Tags("agent").
 			PathParam("id", "Workspace ID").
 			PathParam("sid", "Session ID").
-			Fails(404, 500).
+			QueryParam("client_id", "Client ID (UUID); cancels only what this client started").
+			Fails(400, 404, 500).
 			Handle(c.handlePostWorkspaceAgentSessionCancel),
 
 		apigen.Get("/v1/workspaces/{id}/agent/sessions/{sid}/prompts/queued").
@@ -775,7 +798,7 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 			PathParam("sid", "Session ID").
 			Description("The request body is optional, and so is its emphasis. A body left empty, or an instructions field left empty, keeps the default summarization.").
 			Accepts(proto.SessionSummarizeRequest{}).
-			Fails(400, 404, 500).
+			Fails(400, 404, 409, 500).
 			Handle(c.handlePostWorkspaceAgentSessionSummarize),
 
 		apigen.Post("/v1/workspaces/{id}/agent/sessions/{sid}/summarize/preview").
@@ -786,7 +809,7 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 			Description("Writes a checkpoint without adopting it. The session keeps its full history until the preview is accepted. The request body and its instructions are optional.").
 			Accepts(proto.SessionSummarizeRequest{}).
 			Responds(proto.SummarizePreview{}).
-			Fails(400, 404, 500).
+			Fails(400, 404, 409, 500).
 			Handle(c.handlePostWorkspaceAgentSessionSummarizePreview),
 
 		apigen.Post("/v1/workspaces/{id}/agent/sessions/{sid}/summarize/preview/accept").
@@ -945,6 +968,19 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 			Fails(400, 404, 500).
 			Handle(c.handlePostWorkspaceSkillRead),
 
+		apigen.Get("/v1/workspaces/{id}/commands").
+			Summary("List custom commands").
+			Description("Returns the custom commands kept as Markdown files in the user's and "+
+				"the project's commands folders, each with an id such as user:review or "+
+				"project:git:fix, its content, and its arguments (id, title, required). To run "+
+				"one, put the value of each argument in place of $ID in the content, and send "+
+				"the result as a prompt.").
+			Tags("commands").
+			PathParam("id", "Workspace ID").
+			Responds([]proto.CustomCommand{}).
+			Fails(404, 500).
+			Handle(c.handleGetWorkspaceCommands),
+
 		apigen.Post("/v1/workspaces/{id}/mcp/refresh-tools").
 			Summary("Refresh MCP tools").
 			Tags("mcp").
@@ -958,16 +994,101 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 			Tags("mcp").
 			PathParam("id", "Workspace ID").
 			Accepts(proto.MCPReadResourceRequest{}).
-			Fails(400, 404, 500).
+			Fails(400, 404, 409, 500).
 			Handle(c.handlePostWorkspaceMCPReadResource),
+
+		apigen.Get("/v1/workspaces/{id}/mcp/resources").
+			Summary("List MCP resources").
+			Description("Returns the resources the connected MCP servers offer, keyed by server "+
+				"name; a server without any is left out. Each has a uri and a name, and a title, "+
+				"description and mime_type when the server gives one. With session_id, the "+
+				"resources of MCP servers a client added only for other sessions are left "+
+				"out. Read one with mcp/read-resource.").
+			Tags("mcp").
+			PathParam("id", "Workspace ID").
+			QueryParam("session_id", "Session the resources are for").
+			Responds(map[string][]proto.MCPResource{}).
+			Fails(404, 500).
+			Handle(c.handleGetWorkspaceMCPResources),
 
 		apigen.Get("/v1/workspaces/{id}/mcp/prompts").
 			Summary("Get MCP prompts").
+			Description("With session_id, the prompts of MCP servers a client added only for other sessions are left out.").
 			Tags("mcp").
 			PathParam("id", "Workspace ID").
+			QueryParam("session_id", "Session the prompts are for").
 			Responds([]proto.MCPPrompt{}).
 			Fails(404, 500).
 			Handle(c.handleGetWorkspaceMCPPrompts),
+
+		apigen.Put("/v1/workspaces/{id}/sessions/{sid}/mcp").
+			Summary("Set a session's MCP servers").
+			Description("Sets the MCP servers a client added for one session, in place of the ones it set before. "+
+				"Sessions that add the same server share one copy, which stops once none of them uses it. "+
+				"Only those sessions get its tools, and the servers are never written to the user's config. "+
+				"An empty set releases the session's servers.").
+			Tags("mcp").
+			PathParam("id", "Workspace ID").
+			PathParam("sid", "Session ID").
+			QueryParam("client_id", "Client that added the servers; they stop when it goes").
+			Accepts(proto.SessionMCPRequest{}).
+			Fails(400, 404, 500).
+			Handle(c.handlePutWorkspaceSessionMCP),
+
+		apigen.Put("/v1/workspaces/{id}/sessions/{sid}/context").
+			Summary("Set a session's context").
+			Description("Sets what a client set for one session, in place of what it set before: absolute directories "+
+				"its tools read without asking, as they read the working directory, and instructions added to its "+
+				"system prompt or replacing it. An empty body clears it. It is never written to the user's config.").
+			Tags("sessions").
+			PathParam("id", "Workspace ID").
+			PathParam("sid", "Session ID").
+			QueryParam("client_id", "Client that set the context; it is cleared when the client goes").
+			Accepts(proto.SessionContextRequest{}).
+			Fails(400, 404, 500).
+			Handle(c.handlePutWorkspaceSessionContext),
+
+		apigen.Put("/v1/workspaces/{id}/sessions/{sid}/host").
+			Summary("Host a session's tools").
+			Description("Makes a client the host of a session's tools for what it does: \"read\" and \"write\" files, "+
+				"and \"run\" commands. The session's tools then send it host_call events, which it answers with "+
+				"POST host-calls/{cid}. No ops stop it hosting the session. Leaving stops it too.").
+			Tags("sessions").
+			PathParam("id", "Workspace ID").
+			PathParam("sid", "Session ID").
+			Accepts(proto.SessionHostRequest{}).
+			Fails(400, 404, 500).
+			Handle(c.handlePutWorkspaceSessionHost),
+
+		apigen.Get("/v1/workspaces/{id}/prompts/pending").
+			Summary("List pending prompts").
+			Description("Names the permission requests and question batches still waiting for an answer.").
+			Tags("permissions").
+			PathParam("id", "Workspace ID").
+			Responds(proto.PendingPrompts{}).
+			Fails(404, 500).
+			Handle(c.handleGetWorkspacePendingPrompts),
+
+		apigen.Post("/v1/workspaces/{id}/host-calls/{cid}/output").
+			Summary("Stream a host call's output").
+			Description("Passes on output of a run host call that asked for it as it comes (stream), as content.").
+			Tags("sessions").
+			PathParam("id", "Workspace ID").
+			PathParam("cid", "Host call ID").
+			RequiredQueryParam("client_id", "Client ID (UUID) the call was made to").
+			Accepts(proto.HostResult{}).
+			Fails(400, 404, 500).
+			Handle(c.handlePostWorkspaceHostOutput),
+
+		apigen.Post("/v1/workspaces/{id}/host-calls/{cid}").
+			Summary("Answer a host call").
+			Tags("sessions").
+			PathParam("id", "Workspace ID").
+			PathParam("cid", "Host call ID").
+			RequiredQueryParam("client_id", "Client ID (UUID) the call was made to").
+			Accepts(proto.HostResult{}).
+			Fails(400, 404, 500).
+			Handle(c.handlePostWorkspaceHostCall),
 
 		apigen.Post("/v1/workspaces/{id}/mcp/get-prompt").
 			Summary("Get MCP prompt").
@@ -975,7 +1096,7 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 			PathParam("id", "Workspace ID").
 			Accepts(proto.MCPGetPromptRequest{}).
 			Responds(proto.MCPGetPromptResponse{}).
-			Fails(400, 404, 500).
+			Fails(400, 404, 409, 500).
 			Handle(c.handlePostWorkspaceMCPGetPrompt),
 
 		apigen.Get("/v1/workspaces/{id}/mcp/states").
@@ -1015,7 +1136,7 @@ func (c *controllerV1) endpoints() []apigen.Endpoint {
 			PathParam("id", "Workspace ID").
 			Accepts(proto.MCPNameRequest{}).
 			Responds(proto.MCPAuthResponse{}).
-			Fails(400, 404, 500).
+			Fails(400, 404, 409, 500).
 			Handle(c.handlePostWorkspaceMCPAuth),
 
 		apigen.Post("/v1/workspaces/{id}/mcp/refresh-prompts").

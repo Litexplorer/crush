@@ -24,6 +24,9 @@ func New(db DBTX) *Queries {
 func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	q := Queries{db: db}
 	var err error
+	if q.addSessionCostStmt, err = db.PrepareContext(ctx, addSessionCost); err != nil {
+		return nil, fmt.Errorf("error preparing query AddSessionCost: %w", err)
+	}
 	if q.countLedgerEntriesStmt, err = db.PrepareContext(ctx, countLedgerEntries); err != nil {
 		return nil, fmt.Errorf("error preparing query CountLedgerEntries: %w", err)
 	}
@@ -204,6 +207,9 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 	if q.setSessionChannelStmt, err = db.PrepareContext(ctx, setSessionChannel); err != nil {
 		return nil, fmt.Errorf("error preparing query SetSessionChannel: %w", err)
 	}
+	if q.setSessionCheckpointStmt, err = db.PrepareContext(ctx, setSessionCheckpoint); err != nil {
+		return nil, fmt.Errorf("error preparing query SetSessionCheckpoint: %w", err)
+	}
 	if q.updateMessageStmt, err = db.PrepareContext(ctx, updateMessage); err != nil {
 		return nil, fmt.Errorf("error preparing query UpdateMessage: %w", err)
 	}
@@ -218,6 +224,11 @@ func Prepare(ctx context.Context, db DBTX) (*Queries, error) {
 
 func (q *Queries) Close() error {
 	var err error
+	if q.addSessionCostStmt != nil {
+		if cerr := q.addSessionCostStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing addSessionCostStmt: %w", cerr)
+		}
+	}
 	if q.countLedgerEntriesStmt != nil {
 		if cerr := q.countLedgerEntriesStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing countLedgerEntriesStmt: %w", cerr)
@@ -518,6 +529,11 @@ func (q *Queries) Close() error {
 			err = fmt.Errorf("error closing setSessionChannelStmt: %w", cerr)
 		}
 	}
+	if q.setSessionCheckpointStmt != nil {
+		if cerr := q.setSessionCheckpointStmt.Close(); cerr != nil {
+			err = fmt.Errorf("error closing setSessionCheckpointStmt: %w", cerr)
+		}
+	}
 	if q.updateMessageStmt != nil {
 		if cerr := q.updateMessageStmt.Close(); cerr != nil {
 			err = fmt.Errorf("error closing updateMessageStmt: %w", cerr)
@@ -572,6 +588,7 @@ func (q *Queries) queryRow(ctx context.Context, stmt *sql.Stmt, query string, ar
 type Queries struct {
 	db                                   DBTX
 	tx                                   *sql.Tx
+	addSessionCostStmt                   *sql.Stmt
 	countLedgerEntriesStmt               *sql.Stmt
 	createFileStmt                       *sql.Stmt
 	createLedgerEntryStmt                *sql.Stmt
@@ -632,6 +649,7 @@ type Queries struct {
 	renameSessionStmt                    *sql.Stmt
 	searchMessagesStmt                   *sql.Stmt
 	setSessionChannelStmt                *sql.Stmt
+	setSessionCheckpointStmt             *sql.Stmt
 	updateMessageStmt                    *sql.Stmt
 	updateSessionStmt                    *sql.Stmt
 	updateSessionTitleAndUsageStmt       *sql.Stmt
@@ -641,6 +659,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 	return &Queries{
 		db:                                   tx,
 		tx:                                   tx,
+		addSessionCostStmt:                   q.addSessionCostStmt,
 		countLedgerEntriesStmt:               q.countLedgerEntriesStmt,
 		createFileStmt:                       q.createFileStmt,
 		createLedgerEntryStmt:                q.createLedgerEntryStmt,
@@ -701,6 +720,7 @@ func (q *Queries) WithTx(tx *sql.Tx) *Queries {
 		renameSessionStmt:                    q.renameSessionStmt,
 		searchMessagesStmt:                   q.searchMessagesStmt,
 		setSessionChannelStmt:                q.setSessionChannelStmt,
+		setSessionCheckpointStmt:             q.setSessionCheckpointStmt,
 		updateMessageStmt:                    q.updateMessageStmt,
 		updateSessionStmt:                    q.updateSessionStmt,
 		updateSessionTitleAndUsageStmt:       q.updateSessionTitleAndUsageStmt,

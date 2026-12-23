@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/charmbracelet/crush/internal/shell"
 	"github.com/stretchr/testify/require"
 )
 
@@ -100,6 +101,9 @@ func TestGetGitStatusIgnoresRepoFsmonitor(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("canary commands use POSIX sh")
 	}
+	if !shell.GitSupportsPathFormat() {
+		t.Skip("git older than 2.31 skips the repository config check")
+	}
 
 	dir := newRepo(t, "hardened")
 	canary := filepath.Join(t.TempDir(), "canary")
@@ -122,6 +126,9 @@ func TestGetGitStatusSkipsRepoWithDriver(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {
 		t.Skip("canary commands use POSIX sh")
+	}
+	if !shell.GitSupportsPathFormat() {
+		t.Skip("git older than 2.31 skips the repository config check")
 	}
 
 	dir := newRepo(t, "hardened")

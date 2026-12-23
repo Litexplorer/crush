@@ -7,6 +7,7 @@ import (
 	"charm.land/catwalk/v3/pkg/catwalk"
 	"github.com/charmbracelet/crush/internal/config"
 	"github.com/charmbracelet/crush/internal/csync"
+	"github.com/charmbracelet/crush/internal/lsp"
 	"github.com/charmbracelet/crush/internal/session"
 	"github.com/charmbracelet/crush/internal/ui/common"
 	"github.com/charmbracelet/x/ansi"
@@ -48,7 +49,7 @@ func TestRenderHeaderDetailsAppendsSessionTotalAfterPercentage(t *testing.T) {
 		TotalTokens:      1_234_000,
 	}
 
-	out := ansi.Strip(renderHeaderDetails(headerTestCommon(t), sess, 0, false, true, 200, nil, nil, "", 0, 0, 200_000))
+	out := ansi.Strip(renderHeaderDetails(headerTestCommon(t), sess, lsp.DiagnosticCounts{}, false, true, 200, nil, nil, "", 0, 0, 200_000))
 
 	require.Contains(t, out, "42%")
 	require.Contains(t, out, "1.2M")
@@ -68,7 +69,7 @@ func TestRenderHeaderDetailsOmitsZeroSessionTotal(t *testing.T) {
 		CompletionTokens: 24_000,
 	}
 
-	out := ansi.Strip(renderHeaderDetails(headerTestCommon(t), sess, 0, false, true, 200, nil, nil, "", 0, 0, 200_000))
+	out := ansi.Strip(renderHeaderDetails(headerTestCommon(t), sess, lsp.DiagnosticCounts{}, false, true, 200, nil, nil, "", 0, 0, 200_000))
 
 	require.Contains(t, out, "42%")
 	require.Equal(t, 2, strings.Count(out, " • "))
@@ -88,7 +89,7 @@ func TestRenderHeaderDetailsMarksEstimatedTotal(t *testing.T) {
 		EstimatedUsage:   true,
 	}
 
-	out := ansi.Strip(renderHeaderDetails(headerTestCommon(t), sess, 0, false, true, 200, nil, nil, "", 0, 0, 200_000))
+	out := ansi.Strip(renderHeaderDetails(headerTestCommon(t), sess, lsp.DiagnosticCounts{}, false, true, 200, nil, nil, "", 0, 0, 200_000))
 
 	require.Contains(t, out, "~42%")
 	require.Contains(t, out, "~1.2M")

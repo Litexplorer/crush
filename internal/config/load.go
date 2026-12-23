@@ -265,6 +265,7 @@ func Load(ctx context.Context, workingDir, dataDir string, debug bool) (*ConfigS
 		globalDataPath: GlobalConfigData(),
 		workspacePath:  filepath.Join(cfg.Options.DataDirectory, fmt.Sprintf("%s.json", appName)),
 		loadedPaths:    loadedPaths,
+		loading:        true,
 	}
 
 	if debug {
@@ -352,6 +353,7 @@ func Load(ctx context.Context, workingDir, dataDir string, debug bool) (*ConfigS
 	// from triggering auto-reload via RemoveConfigField.
 	store.writeMu.Lock()
 	defer store.writeMu.Unlock()
+	store.loading = false
 
 	if err := cfg.configureProviders(ctx, store, providerEnv, providerResolver, store.knownProviders); err != nil {
 		return nil, fmt.Errorf("failed to configure providers: %w", err)
@@ -386,7 +388,7 @@ func Load(ctx context.Context, workingDir, dataDir string, debug bool) (*ConfigS
 	// Capture initial staleness snapshot. Track every discovered config path,
 	// not just the ones that loaded, so a config file created after startup
 	// (e.g. a crushrc added mid-session) is detected as a change.
-	store.captureStalenessSnapshot(append(slices.Clone(configPaths), loadedPaths...))
+	store.captureStalenessSnapshotLocked(append(slices.Clone(configPaths), loadedPaths...))
 
 	return store, nil
 }
@@ -449,12 +451,19 @@ func (c *Config) configureProviders(ctx context.Context, store *ConfigStore, env
 			if len(config.Models) > 0 {
 				models := []catwalk.Model{}
 				seen := make(map[string]bool)
+				catalog := make(map[string]catwalk.Model, len(p.Models))
+				for _, model := range p.Models {
+					catalog[model.ID] = model
+				}
 
 				for _, model := range config.Models {
 					if seen[model.ID] {
 						continue
 					}
 					seen[model.ID] = true
+					if known, ok := catalog[model.ID]; ok {
+						model = inheritCatalogModel(model, known)
+					}
 					if model.Name == "" {
 						model.Name = model.ID
 					}
@@ -772,6 +781,52 @@ func (c *Config) configureProviders(ctx context.Context, store *ConfigStore, env
 	}
 
 	return nil
+}
+
+// inheritCatalogModel fills the fields a user model leaves unset from the
+// catalog model with the same ID, so a partial override (a crushrc
+// `model add` that only sets a name or a default effort, say) doesn't drop
+// the catalog's effort levels, context window, pricing, or capabilities.
+// Fields the user did set always win.
+func inheritCatalogModel(user, known catwalk.Model) catwalk.Model {
+	user.Type = cmp.Or(user.Type, known.Type)
+	user.Name = cmp.Or(user.Name, known.Name)
+	user.Pricing.Input = cmp.Or(user.Pricing.Input, known.Pricing.Input)
+	user.Pricing.Output = cmp.Or(user.Pricing.Output, known.Pricing.Output)
+	user.Pricing.CacheCreate = cmp.Or(user.Pricing.CacheCreate, known.Pricing.CacheCreate)
+	user.Pricing.CacheHit = cmp.Or(user.Pricing.CacheHit, known.Pricing.CacheHit)
+	user.ContextWindow = cmp.Or(user.ContextWindow, known.ContextWindow)
+	user.DefaultMaxTokens = cmp.Or(user.DefaultMaxTokens, known.DefaultMaxTokens)
+	user.MaxAttachments = cmp.Or(user.MaxAttachments, known.MaxAttachments)
+	if user.Capabilities == (catwalk.Capabilities{}) {
+		user.Capabilities = known.Capabilities
+	}
+
+	// Effort levels only carry over while the user keeps the catalog's
+	// thinking mode: they make no sense on a model marked as never
+	// thinking, and a user's own levels replace the catalog's outright.
+	if user.Reasoning.Thinking == "" {
+		user.Reasoning.Thinking = known.Reasoning.Thinking
+	}
+	if len(user.Reasoning.EffortLevels) == 0 && user.Reasoning.Thinking == known.Reasoning.Thinking {
+		user.Reasoning.EffortLevels = slices.Clone(known.Reasoning.EffortLevels)
+	}
+	if user.Reasoning.DefaultEffortLevel == "" && slices.Contains(user.ReasoningEffortLevels(), known.Reasoning.DefaultEffortLevel) {
+		user.Reasoning.DefaultEffortLevel = known.Reasoning.DefaultEffortLevel
+	}
+
+	opts := &user.Options
+	opts.Temperature = cmp.Or(opts.Temperature, known.Options.Temperature)
+	opts.TopP = cmp.Or(opts.TopP, known.Options.TopP)
+	opts.TopK = cmp.Or(opts.TopK, known.Options.TopK)
+	opts.FrequencyPenalty = cmp.Or(opts.FrequencyPenalty, known.Options.FrequencyPenalty)
+	opts.PresencePenalty = cmp.Or(opts.PresencePenalty, known.Options.PresencePenalty)
+	if len(known.Options.ProviderOptions) > 0 {
+		merged := maps.Clone(known.Options.ProviderOptions)
+		maps.Copy(merged, opts.ProviderOptions)
+		opts.ProviderOptions = merged
+	}
+	return user
 }
 
 // prepareDeclaredSpecs expands OAuth and usage values and validates the gateway.
