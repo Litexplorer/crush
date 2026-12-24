@@ -17,10 +17,12 @@ import (
 	"github.com/charmbracelet/crush/internal/agent/tools/mcp"
 	"github.com/charmbracelet/crush/internal/backend"
 	"github.com/charmbracelet/crush/internal/config"
+	mcpoauth "github.com/charmbracelet/crush/internal/oauth/mcp"
 	"github.com/charmbracelet/crush/internal/projects"
 	"github.com/charmbracelet/crush/internal/proto"
 	"github.com/charmbracelet/crush/internal/pubsub"
 	"github.com/charmbracelet/crush/internal/session"
+	"github.com/charmbracelet/crush/internal/shell"
 	"github.com/charmbracelet/crush/internal/skills"
 	"github.com/charmbracelet/crush/internal/system"
 	"github.com/google/uuid"
@@ -88,26 +90,14 @@ func (c *controllerV1) handleGetWorkspaces(w http.ResponseWriter, _ *http.Reques
 	jsonEncode(w, c.backend.ListWorkspaces())
 }
 
-// handleGetProjects lists the project directories remembered on disk.
-// Unlike workspaces these outlive the process, so a client can rebuild a
-// workspace from the list after the server restarts.
+// handleGetProjects lists the projects Crush was used in.
 func (c *controllerV1) handleGetProjects(w http.ResponseWriter, r *http.Request) {
-	list, err := projects.List()
+	projects, err := c.backend.ListProjects()
 	if err != nil {
-		c.server.logError(r, "Failed to list projects", "error", err)
-		jsonError(w, http.StatusInternalServerError, "failed to list projects")
+		c.handleError(w, r, err)
 		return
 	}
-
-	out := make([]proto.Project, 0, len(list))
-	for _, p := range list {
-		out = append(out, proto.Project{
-			Path:         p.Path,
-			DataDir:      p.DataDir,
-			LastAccessed: p.LastAccessed,
-		})
-	}
-	jsonEncode(w, out)
+	jsonEncode(w, projects)
 }
 
 // handleDeleteProjects forgets a project directory. Its data directory
@@ -125,6 +115,7 @@ func (c *controllerV1) handleDeleteProjects(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+
 }
 
 // handleGetWorkspace returns a single workspace by ID.
@@ -312,6 +303,12 @@ func (c *controllerV1) handleGetWorkspaceEvents(w http.ResponseWriter, r *http.R
 	if r.URL.Query().Get("terminal_host") == "1" {
 		c.backend.AttachTerminalHost(id, clientID)
 		defer c.backend.DetachTerminalHost(id, clientID)
+	}
+	// A client that shows terminals but cannot run them asks the server
+	// to run them.
+	if r.URL.Query().Get("terminal_view") == "1" {
+		c.backend.AttachTerminalViewer(id, clientID)
+		defer c.backend.DetachTerminalViewer(id, clientID)
 	}
 
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -1331,9 +1328,22 @@ func (c *controllerV1) handleError(w http.ResponseWriter, r *http.Request, err e
 	switch {
 	case errors.Is(err, backend.ErrWorkspaceNotFound):
 		status = http.StatusNotFound
-	case errors.Is(err, backend.ErrLSPClientNotFound), errors.Is(err, session.ErrNotFound):
+	case errors.Is(err, backend.ErrLSPClientNotFound), errors.Is(err, session.ErrNotFound),
+		errors.Is(err, backend.ErrTerminalNotFound):
 		status = http.StatusNotFound
+	case errors.Is(err, backend.ErrAgentHoldsKeyboard),
+		errors.Is(err, shell.ErrInteractiveActive),
+		errors.Is(err, shell.ErrInteractiveClosed):
+		status = http.StatusConflict
+	case errors.Is(err, backend.ErrInvalidTerminal):
+		status = http.StatusBadRequest
 	case errors.Is(err, mcp.ErrClientNotFound), errors.Is(err, agent.ErrSessionBusy):
+		status = http.StatusConflict
+	case errors.Is(err, mcpoauth.ErrNotWaiting):
+		status = http.StatusConflict
+	case errors.Is(err, mcpoauth.ErrOtherRedirect):
+		status = http.StatusBadRequest
+	case errors.Is(err, agent.ErrPreviewCanceled), errors.Is(err, agent.ErrPreviewDropped):
 		status = http.StatusConflict
 	case errors.Is(err, backend.ErrAgentNotInitialized):
 		status = http.StatusBadRequest
@@ -1341,12 +1351,13 @@ func (c *controllerV1) handleError(w http.ResponseWriter, r *http.Request, err e
 		errors.Is(err, agent.ErrSessionMissing),
 		errors.Is(err, agent.ErrMainAgentNotFound),
 		errors.Is(err, skills.ErrSkillNotFound),
-		errors.Is(err, backend.ErrInvalidModel):
+		errors.Is(err, backend.ErrInvalidModel),
+		errors.Is(err, config.ErrNoLogin):
 		status = http.StatusBadRequest
-	case errors.Is(err, agent.ErrNoCompaction):
+	case errors.Is(err, agent.ErrNoCompaction), errors.Is(err, agent.ErrNothingToCompact):
 		// 400, not 409: undoing answers 409 while the session is busy, and
 		// clients turn that into "wait and try again", which never helps a
-		// session with nothing to undo.
+		// session with nothing to undo or to compact.
 		status = http.StatusBadRequest
 	case errors.Is(err, backend.ErrAgentBusy):
 		// Switching the main agent mid-run could strand the run's

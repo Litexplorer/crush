@@ -1,56 +1,61 @@
 package server
 
 import (
-	"encoding/json"
+	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/charmbracelet/crush/internal/projects"
-	"github.com/charmbracelet/crush/internal/proto"
 	"github.com/stretchr/testify/require"
 )
 
-// TestProjectsEndpoints covers listing and forgetting projects. Neither
-// handler touches the backend, so a bare controller is enough.
-func TestProjectsEndpoints(t *testing.T) {
+// TestProjects checks the projects Crush was used in are listed as `crush
+// projects` lists them: the latest first, open or not, and even when the
+// folder is gone.
+func TestProjects(t *testing.T) {
+	t.Setenv("CRUSH_GLOBAL_DATA", t.TempDir())
+	c := newTestController()
+	c.server.installHandler()
+	list := func() string {
+		rec := request(t, c, http.MethodGet, "/v1/projects", "")
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		return rec.Body.String()
+	}
+	require.JSONEq(t, `[]`, list())
+
+	here, gone := t.TempDir(), filepath.Join(t.TempDir(), "gone")
+	require.NoError(t, projects.Register(here, "here.crush"))
+	require.NoError(t, projects.Register(gone, "gone.crush"))
+	stored, err := projects.List()
+	require.NoError(t, err)
+	project := func(path, dataDir string, used time.Time) string {
+		return fmt.Sprintf(`{"path": %q, "data_dir": %q, "last_accessed": %q}`, path, dataDir, used.Format(time.RFC3339Nano))
+	}
+	require.JSONEq(t, "["+project(gone, "gone.crush", stored[0].LastAccessed)+","+project(here, "here.crush", stored[1].LastAccessed)+"]", list())
+}
+
+// TestDeleteProject covers the fork's DELETE /v1/projects endpoint, which
+// forgets a project from the remembered list without touching its data dir.
+func TestDeleteProject(t *testing.T) {
 	t.Setenv("CRUSH_GLOBAL_DATA", t.TempDir())
 
-	const projectPath = "/tmp/crush-projects-endpoint"
+	const projectPath = "/tmp/crush-projects-endpoint-delete"
 	require.NoError(t, projects.Register(projectPath, projectPath+"/.crush"))
 
-	c := &controllerV1{}
+	c := newTestController()
+	c.server.installHandler()
 
-	t.Run("list", func(t *testing.T) {
-		rec := httptest.NewRecorder()
-		c.handleGetProjects(rec, httptest.NewRequest(http.MethodGet, "/v1/projects", nil))
+	rec := request(t, c, http.MethodDelete, "/v1/projects", "")
+	require.Equal(t, http.StatusBadRequest, rec.Code)
 
-		require.Equal(t, http.StatusOK, rec.Code)
+	target := "/v1/projects?path=" + url.QueryEscape(projectPath)
+	rec = request(t, c, http.MethodDelete, target, "")
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
 
-		var got []proto.Project
-		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
-		require.Len(t, got, 1)
-		require.Equal(t, projectPath, got[0].Path)
-		require.Equal(t, projectPath+"/.crush", got[0].DataDir)
-	})
-
-	t.Run("delete requires path", func(t *testing.T) {
-		rec := httptest.NewRecorder()
-		c.handleDeleteProjects(rec, httptest.NewRequest(http.MethodDelete, "/v1/projects", nil))
-
-		require.Equal(t, http.StatusBadRequest, rec.Code)
-	})
-
-	t.Run("delete", func(t *testing.T) {
-		rec := httptest.NewRecorder()
-		target := "/v1/projects?path=" + url.QueryEscape(projectPath)
-		c.handleDeleteProjects(rec, httptest.NewRequest(http.MethodDelete, target, nil))
-
-		require.Equal(t, http.StatusNoContent, rec.Code)
-
-		list, err := projects.List()
-		require.NoError(t, err)
-		require.Empty(t, list)
-	})
+	list, err := projects.List()
+	require.NoError(t, err)
+	require.Empty(t, list)
 }

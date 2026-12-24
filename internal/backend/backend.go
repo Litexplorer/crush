@@ -220,6 +220,9 @@ type Backend struct {
 //     it runs a TUI able to open the agent's interactive terminals. Only
 //     those clients are routed terminal calls: an API client that merely
 //     follows a session, such as an editor plugin, would never answer one.
+//   - viewStreams counts the live streams whose client shows terminals but
+//     cannot run them, such as a phone. The server then runs the agent's
+//     terminals itself, and such a client is never routed a call.
 //
 // streams and holdTimer are mutually exclusive in practice (the hold
 // timer is stopped the moment an SSE stream attaches), but both being
@@ -227,6 +230,7 @@ type Backend struct {
 type clientState struct {
 	streams          int
 	terminalStreams  int
+	viewStreams      int
 	holdTimer        *time.Timer
 	currentSessionID string
 	sessionReported  bool
@@ -302,6 +306,16 @@ type Workspace struct {
 	// sessions publish on, so that it reaches the streams on its own.
 	sessions     *pubsub.Broker[proto.ClientSession]
 	sessionsOnce sync.Once
+
+	// terminalsMu guards terminals, the interactive sessions the server
+	// runs for the workspace's terminal viewers, by session ID.
+	terminalsMu sync.Mutex
+	terminals   map[string]*hostedTerminal
+	// terminalLinger overrides [hostedTerminalLinger] in tests.
+	terminalLinger time.Duration
+	// terminalEvents announces the hosted terminals to the event streams.
+	terminalEvents     *pubsub.Broker[proto.Terminal]
+	terminalEventsOnce sync.Once
 
 	// sequencer numbers the workspace's events for client event streams
 	// and buffers the recent ones so a dropped stream can resume. It is
@@ -503,6 +517,20 @@ func (b *Backend) ListWorkspaces() []proto.Workspace {
 	return workspaces
 }
 
+// ListProjects returns the projects Crush was used in on this machine, open
+// or not, the latest first. As in `crush projects`, some may be gone by now.
+func (b *Backend) ListProjects() ([]proto.Project, error) {
+	list, err := projects.List()
+	if err != nil {
+		return nil, err
+	}
+	result := make([]proto.Project, len(list))
+	for i, p := range list {
+		result[i] = proto.Project(p)
+	}
+	return result, nil
+}
+
 // CreateWorkspace initializes a new workspace from the given
 // parameters, or returns an existing workspace if one already exists for
 // the same directory (first-wins semantics).
@@ -661,8 +689,9 @@ func (b *Backend) CreateWorkspace(args proto.Workspace) (*Workspace, proto.Works
 	b.startChannelRouter(ws)
 	appWorkspace.StartMCP(b.ctx)
 	// The TUIs run in client processes, so the agent's terminals open
-	// on their machines.
+	// on their machines, or here for clients that can only show them.
 	appWorkspace.Terminal.SetRouter(ws.terminalClient)
+	ws.hostTerminals()
 
 	b.mu.Lock()
 	// Re-check admission: the client may have retired while the slow
@@ -1126,6 +1155,7 @@ func forgetClient(ws *Workspace, clientID string, cs *clientState) {
 	if ws.App != nil && ws.Terminal != nil {
 		ws.Terminal.DropClient(clientID)
 	}
+	ws.updateTerminalViewersLocked()
 	ws.hostCalls().dropClient(clientID)
 	// What the client set up for its sessions goes with it, even when it
 	// left without undoing it, as a client that crashed does.
