@@ -68,9 +68,10 @@ func TestSessionMessagesUseSessionIndex(t *testing.T) {
 	} {
 		got := queryPlan(t, conn, query, "s3")
 		// 本地分支额外有 idx_messages_session_seq（(session_id, seq)），
-		// SQLite 可能优先选它；两者都按 session_id 定位，不能走 role 索引。
+		// 上游新增 idx_messages_session_created_at；两者都按 session_id 定位，不能走 role 索引。
 		require.True(t, strings.Contains(got, "idx_messages_session_id") ||
-			strings.Contains(got, "idx_messages_session_seq"),
+			strings.Contains(got, "idx_messages_session_seq") ||
+			strings.Contains(got, "idx_messages_session_created_at"),
 			"%s must look the session up through a session index: %s", name, got)
 		require.NotContains(t, got, "idx_messages_role_created_at",
 			"%s: the role index walks every session's messages", name)
@@ -103,4 +104,24 @@ func queryPlan(t *testing.T, conn *sql.DB, query string, args ...any) string {
 	}
 	require.NoError(t, rows.Err())
 	return plan.String()
+}
+
+// TestSessionMessagesAreReadInOrder pins that reading a session needs no
+// sort. SQLite sorts whole rows in memory and its allocator keeps that memory,
+// which for a long session was tens of megabytes.
+func TestSessionMessagesAreReadInOrder(t *testing.T) {
+	t.Parallel()
+
+	conn, err := Connect(t.Context(), t.TempDir())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	for name, query := range map[string]string{
+		"all":          listMessagesBySession,
+		"from summary": listMessagesBySessionFromSummary,
+	} {
+		plan := queryPlan(t, conn, strings.ReplaceAll(query, "?", "'x'"))
+		require.Contains(t, plan, "idx_messages_session_created_at", name)
+		require.NotContains(t, plan, "TEMP B-TREE", name)
+	}
 }

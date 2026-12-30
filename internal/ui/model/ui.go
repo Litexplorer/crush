@@ -245,6 +245,9 @@ type (
 	// copyChatHighlightMsg is sent to copy the current chat highlight to clipboard.
 	copyChatHighlightMsg struct{}
 
+	// chatHighlightCopiedMsg is sent once the chat highlight is copied.
+	chatHighlightCopiedMsg struct{}
+
 	// sessionFilesUpdatesMsg is sent when the files for this session have been updated
 	sessionFilesUpdatesMsg struct {
 		sessionFiles []SessionFile
@@ -1690,7 +1693,15 @@ func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.keyMap.Editor.Newline.SetHelp("shift+enter", "newline")
 		}
 	case copyChatHighlightMsg:
-		cmds = append(cmds, m.copyChatHighlight())
+		// A newer click may be growing the selection to a word or a line.
+		if time.Since(m.lastClickTime) >= doubleClickThreshold {
+			cmds = append(cmds, m.copyChatHighlight())
+		}
+	case chatHighlightCopiedMsg:
+		// Leave a selection started since the copy alone.
+		if !m.chat.mouseDown {
+			m.chat.ClearMouse()
+		}
 	case DelayedClickMsg:
 		// Handle delayed single-click action (e.g., expansion) and run
 		// any command the click produced (e.g. opening a hyperlink).
@@ -1895,11 +1906,8 @@ func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			x -= m.layout.main.Min.X
 			y -= m.layout.main.Min.Y
 			if m.chat.HandleMouseUp(x, y) && m.chat.HasHighlight() {
-				cmds = append(cmds, tea.Tick(doubleClickThreshold, func(t time.Time) tea.Msg {
-					if time.Since(m.lastClickTime) >= doubleClickThreshold {
-						return copyChatHighlightMsg{}
-					}
-					return nil
+				cmds = append(cmds, tea.Tick(doubleClickThreshold, func(time.Time) tea.Msg {
+					return copyChatHighlightMsg{}
 				}))
 			}
 		}
@@ -2225,6 +2233,10 @@ func (m *UI) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			cmds = append(cmds, cmd)
 		}
 	}
+	// Last, as anything above may have changed what is in view.
+	if cmd := m.chat.syncImages(); cmd != nil {
+		cmds = append(cmds, cmd)
+	}
 	if cmd := m.endFrameUpdate(); cmd != nil {
 		cmds = append(cmds, cmd)
 	}
@@ -2347,21 +2359,21 @@ func (m *UI) setSessionMessagesWithBusy(msgs []message.Message, dispatchBusy map
 // it has not reported since. Even then it may have been cut off when Crush
 // last exited, so busy asks the backend whether its session is live.
 func replayDispatchReports(items []chat.MessageItem, msgs []*message.Message, busy func(messageID, toolCallID string) bool) {
-	latest := agent.LatestDispatches(msgs)
+	states := agent.DispatchStates(msgs)
 	forEachToolItem(items, func(item chat.ToolMessageItem) {
 		dispatch, ok := item.(*chat.AgentToolMessageItem)
 		if !ok || dispatch.DispatchLabel() == "" {
 			return
 		}
-		state, ok := latest[dispatch.DispatchLabel()]
 		callID := dispatch.ToolCall().ID
-		if ok && state.CallID == callID && state.Open && busy(dispatch.MessageID(), callID) {
+		state := states[agent.DispatchRun{MessageID: dispatch.MessageID(), CallID: callID}]
+		if state.Open && busy(dispatch.MessageID(), callID) {
 			// An inline continuation is built already reported; one that was
 			// reopened and is still live must spin again.
 			dispatch.MarkDispatchRunning()
 			return
 		}
-		dispatch.MarkDispatchReported()
+		dispatch.MarkDispatchReported(state.EndedAt)
 	})
 }
 
@@ -2470,7 +2482,7 @@ func (m *UI) loadNestedToolCalls(items []chat.MessageItem, transcripts map[strin
 						simplifiable.SetCompact(true)
 					}
 					if dispatch, ok := nestedToolItem.(*chat.AgentToolMessageItem); ok && dispatch.DispatchLabel() != "" {
-						dispatch.MarkDispatchReported()
+						dispatch.MarkDispatchReported(time.Now())
 					}
 					nestedTools = append(nestedTools, nestedToolItem)
 				}
@@ -2526,7 +2538,7 @@ func (m *UI) appendSessionMessage(msg message.Message) tea.Cmd {
 		// is the only signal that the subagent finished.
 		if msg.HasSubAgentReport() {
 			for _, report := range msg.DispatchReports() {
-				m.markDispatchReported(report.Label)
+				m.markDispatchReported(report.Label, time.Unix(msg.CreatedAt, 0))
 			}
 		} else {
 			m.lastUserMessageTime = msg.CreatedAt
@@ -2560,9 +2572,6 @@ func (m *UI) appendSessionMessage(msg message.Message) tea.Cmd {
 			}
 			if toolMsgItem, ok := toolItem.(chat.ToolMessageItem); ok {
 				toolMsgItem.SetResult(&tr)
-				if shower, ok := toolItem.(chat.ImageShower); ok {
-					cmds = append(cmds, shower.DecodeImage())
-				}
 				// Reopening a finished subagent puts it back to work, so
 				// its dispatch item has to start spinning again.
 				if tr.Name == agent.AgentSendToolName && tr.Metadata != "" {
@@ -4749,6 +4758,12 @@ func mouseMode(enabled, wantsMotion bool) tea.MouseMode {
 	}
 }
 
+// windowTitle names the working directory. The name of a directory can have
+// control characters, which would end the title and send the terminal commands.
+func windowTitle(dir string) string {
+	return "crush " + stringext.Printable(home.Short(dir))
+}
+
 // View renders the UI model's view.
 func (m *UI) View() tea.View {
 	var v tea.View
@@ -4758,7 +4773,7 @@ func (m *UI) View() tea.View {
 	}
 	v.MouseMode = mouseMode(m.mouseEnabled, m.activeInline != nil || m.dialog.HandlesHover() || m.hasAttachments())
 	v.ReportFocus = m.caps.ReportFocusEvents
-	v.WindowTitle = "crush " + home.Short(m.com.Workspace.WorkingDir())
+	v.WindowTitle = windowTitle(m.com.Workspace.WorkingDir())
 	// The mode menu reads its number keys by where they sit, so it works on
 	// any keyboard layout. Terminals that support it report that only while
 	// asked, and only for keys sent as escape codes, so the menu asks for
@@ -8470,13 +8485,15 @@ func refreshMCPCmd(kind string, refresh func(context.Context, string) error, nam
 
 func (m *UI) copyChatHighlight() tea.Cmd {
 	text := m.chat.HighlightContent()
+	if text == "" {
+		// Copying nothing would empty the clipboard.
+		m.chat.ClearMouse()
+		return nil
+	}
 	return common.CopyToClipboardWithCallback(
 		text,
 		"Selected text copied to clipboard",
-		func() tea.Msg {
-			m.chat.ClearMouse()
-			return nil
-		},
+		func() tea.Msg { return chatHighlightCopiedMsg{} },
 	)
 }
 
@@ -8510,33 +8527,37 @@ func renderLogo(t *styles.Styles, compact, hyper bool, width int) string {
 	})
 }
 
-// markDispatchRunning puts the dispatch item for this label back into its
-// working state after its subagent was reopened with a follow-up. A label
-// can be reused, and only its latest dispatch is the one reopened.
-func (m *UI) markDispatchRunning(label string) {
+// latestDispatch returns the item of the latest dispatch under label, or nil.
+// A refused one never started a subagent.
+func (m *UI) latestDispatch(label string) *chat.AgentToolMessageItem {
 	if label == "" {
-		return
+		return nil
 	}
 	for i := m.chat.Len() - 1; i >= 0; i-- {
 		item, ok := m.chat.MessageItemAt(i).(*chat.AgentToolMessageItem)
-		if ok && item.DispatchLabel() == label {
-			item.MarkDispatchRunning()
-			break
+		if !ok || item.DispatchLabel() != label {
+			continue
 		}
+		if _, started := item.DispatchStatus(); started {
+			return item
+		}
+	}
+	return nil
+}
+
+// markDispatchRunning puts the dispatch item for this label back into its
+// working state after its subagent was reopened with a follow-up.
+func (m *UI) markDispatchRunning(label string) {
+	if item := m.latestDispatch(label); item != nil {
+		item.MarkDispatchRunning()
 	}
 	m.animClock.frozen = false
 }
 
 // markDispatchReported stops the spinner on the agent_dispatch item that
-// launched the subagent with this label.
-func (m *UI) markDispatchReported(label string) {
-	if label == "" {
-		return
-	}
-	for i := range m.chat.Len() {
-		item, ok := m.chat.MessageItemAt(i).(*chat.AgentToolMessageItem)
-		if ok && item.DispatchLabel() == label {
-			item.MarkDispatchReported()
-		}
+// launched the subagent with this label, which reported at the given time.
+func (m *UI) markDispatchReported(label string, at time.Time) {
+	if item := m.latestDispatch(label); item != nil {
+		item.MarkDispatchReported(at)
 	}
 }

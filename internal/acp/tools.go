@@ -25,6 +25,7 @@ var toolKinds = map[string]acp.ToolKind{
 	tools.DiagnosticsToolName:      acp.ToolKindRead,
 	tools.ReferencesToolName:       acp.ToolKindRead,
 	tools.SymbolsToolName:          acp.ToolKindRead,
+	tools.OutlineToolName:          acp.ToolKindRead,
 	tools.DefinitionToolName:       acp.ToolKindRead,
 	tools.CallHierarchyToolName:    acp.ToolKindRead,
 	tools.ListMCPResourcesToolName: acp.ToolKindRead,
@@ -34,11 +35,13 @@ var toolKinds = map[string]acp.ToolKind{
 
 	tools.EditToolName:          acp.ToolKindEdit,
 	tools.MultiEditToolName:     acp.ToolKindEdit,
+	tools.ApplyPatchToolName:    acp.ToolKindEdit,
 	tools.WriteToolName:         acp.ToolKindEdit,
 	tools.RenameToolName:        acp.ToolKindEdit,
 	tools.ReplaceSymbolToolName: acp.ToolKindEdit,
 
 	tools.GlobToolName:        acp.ToolKindSearch,
+	tools.FileFinderToolName:  acp.ToolKindSearch,
 	tools.GrepToolName:        acp.ToolKindSearch,
 	tools.SourcegraphToolName: acp.ToolKindSearch,
 	tools.WebSearchToolName:   acp.ToolKindSearch,
@@ -92,12 +95,16 @@ func toolInfo(cwd, name, input string) (kind acp.ToolKind, title string, locatio
 		}
 	case tools.EditToolName, tools.MultiEditToolName:
 		title = "Edit " + cmp.Or(path, "file")
+	case tools.ApplyPatchToolName:
+		title = "Apply patch" + in
 	case tools.WriteToolName:
 		title = "Write " + cmp.Or(path, "file")
 	case tools.LSToolName:
 		title = "List " + cmp.Or(path, ".")
 	case tools.GlobToolName:
 		title = "Find " + cmp.Or(get("pattern"), "files") + in
+	case tools.FileFinderToolName:
+		title = "Find files" + in
 	case tools.GrepToolName:
 		title = "Search for " + cmp.Or(get("pattern"), "text") + in
 	case tools.BashToolName:
@@ -156,6 +163,8 @@ func toolInfo(cwd, name, input string) (kind acp.ToolKind, title string, locatio
 		title = titleJoin("Find calls", direction, get("symbol")) + in
 	case tools.SymbolsToolName:
 		title = "List symbols" + in
+	case tools.OutlineToolName:
+		title = "List outline" + in
 	case tools.RenameToolName:
 		title = titleJoin("Rename "+cmp.Or(get("symbol"), "symbol"), " to ", get("new_name")) + in
 	case tools.ReplaceSymbolToolName:
